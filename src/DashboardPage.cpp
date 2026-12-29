@@ -1,4 +1,6 @@
+
 #include "DashboardPage.h"
+
 #include "AlertTableHelper.h"
 #include "ChartWidgets.h"
 #include "StatCard.h"
@@ -10,128 +12,600 @@
 #include <QLabel>
 #include <QLocale>
 #include <QProgressBar>
+#include <QScrollBar>
+#include <QShowEvent>
 #include <QTableWidget>
+#include <QTableWidgetItem>
 #include <QTimer>
 #include <QVBoxLayout>
 
-DashboardPage::DashboardPage(DetectionEngine* engine, QWidget* parent) : QWidget(parent), engine_(engine)
+DashboardPage::DashboardPage(
+    DetectionEngine* engine,
+    QWidget* parent
+)
+    : QWidget(parent),
+      engine_(engine)
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(24, 20, 24, 20);
-    root->setSpacing(16);
 
-    // ---- statistic cards
+    root->setContentsMargins(24, 20, 24, 20);
+    root->setSpacing(18);
+
+    // ================= STATISTIC CARDS =================
+
     auto* cards = new QHBoxLayout;
-    cards->setSpacing(14);
-    cardProcessed_ = new StatCard("Records Processed", Theme::Accent);
-    cardNormal_ = new StatCard("Normal Records", Theme::Success);
-    cardSuspicious_ = new StatCard("Suspicious Records", Theme::Danger);
-    cardAlerts_ = new StatCard("Security Alerts", Theme::Warning);
-    cardHigh_ = new StatCard("High-Priority Alerts", QColor(249, 115, 22));
-    for (StatCard* c : { cardProcessed_, cardNormal_, cardSuspicious_, cardAlerts_, cardHigh_ }) cards->addWidget(c);
+
+    cards->setSpacing(12);
+
+    cardProcessed_ = new StatCard(
+        "Records Processed",
+        Theme::Accent
+    );
+
+    cardNormal_ = new StatCard(
+        "Normal Records",
+        Theme::Success
+    );
+
+    cardSuspicious_ = new StatCard(
+        "Suspicious Records",
+        Theme::Danger
+    );
+
+    cardAlerts_ = new StatCard(
+        "Security Alerts",
+        Theme::Warning
+    );
+
+    cardHigh_ = new StatCard(
+        "High-Priority Alerts",
+        QColor(249, 115, 22)
+    );
+
+    for (StatCard* card : {
+        cardProcessed_,
+        cardNormal_,
+        cardSuspicious_,
+        cardAlerts_,
+        cardHigh_
+    })
+    {
+        cards->addWidget(card, 1);
+    }
+
     root->addLayout(cards);
 
-    // ---- charts
+    // ================= CHARTS =================
+
     auto* charts = new QHBoxLayout;
+
     charts->setSpacing(14);
-    activityChart_ = new LineChartWidget("Network Activity (records per window)");
-    activityChart_->setSeries({ "Normal", "Suspicious" }, { Theme::Success, Theme::Danger });
-    activityChart_->setXLabel("Processing time (each point = one window of records)");
-    donut_ = new DonutChartWidget("Normal vs Suspicious");
-    donut_->setMinimumWidth(300);
+
+    activityChart_ = new LineChartWidget(
+        "Network Activity"
+    );
+
+    activityChart_->setSeries(
+        {"Normal", "Suspicious"},
+        {Theme::Success, Theme::Danger}
+    );
+
+    activityChart_->setXLabel(
+        "Processing time (each point = one window of records)"
+    );
+
+    donut_ = new DonutChartWidget(
+        "Normal vs Suspicious"
+    );
+
+    donut_->setMinimumWidth(260);
+
     charts->addWidget(activityChart_, 3);
+
     charts->addWidget(donut_, 1);
+
     root->addLayout(charts, 3);
 
-    // ---- bottom row: recent alerts + status
+    // ================= BOTTOM SECTION =================
+
     auto* bottom = new QHBoxLayout;
+
     bottom->setSpacing(14);
 
+    // ================= RECENT ALERTS =================
+
     auto* alertCard = Theme::makeCard();
-    auto* al = new QVBoxLayout(alertCard);
-    al->setContentsMargins(16, 14, 16, 14);
-    al->addWidget(Theme::makeSectionTitle("Recent Security Alerts"));
+
+    auto* alertLayout = new QVBoxLayout(alertCard);
+
+    alertLayout->setContentsMargins(
+        16, 14, 16, 14
+    );
+
+    alertLayout->setSpacing(12);
+
+    auto* alertHeading = new QHBoxLayout;
+
+    alertHeading->addWidget(
+        Theme::makeSectionTitle(
+            "Recent Security Alerts"
+        )
+    );
+
+    alertHeading->addStretch();
+
+    auto* latestLabel = Theme::makeMutedLabel(
+        "LATEST 8"
+    );
+
+    latestLabel->setStyleSheet(
+        "color:#8FA3BF;"
+        "font-size:8pt;"
+        "font-weight:600;"
+        "padding:4px 8px;"
+        "background:#111C2E;"
+        "border:1px solid #223450;"
+        "border-radius:6px;"
+    );
+
+    alertHeading->addWidget(latestLabel);
+
+    alertLayout->addLayout(alertHeading);
+
     recentTable_ = new QTableWidget(0, 6);
+
     AlertTableHelper::setupAlertTable(recentTable_);
-    al->addWidget(recentTable_);
+
+    // Professional table appearance
+    recentTable_->setObjectName("RecentAlertsTable");
+
+    recentTable_->setMinimumHeight(290);
+
+    recentTable_->setAlternatingRowColors(true);
+
+    recentTable_->setShowGrid(false);
+
+    recentTable_->setWordWrap(false);
+
+    recentTable_->setTextElideMode(Qt::ElideRight);
+
+    recentTable_->setFocusPolicy(Qt::NoFocus);
+
+    recentTable_->setHorizontalScrollBarPolicy(
+        Qt::ScrollBarAlwaysOff
+    );
+
+    recentTable_->setVerticalScrollBarPolicy(
+        Qt::ScrollBarAsNeeded
+    );
+
+    // Smooth scrolling instead of jumping between positions.
+    recentTable_->setVerticalScrollMode(
+        QAbstractItemView::ScrollPerPixel
+    );
+
+    recentTable_->setHorizontalScrollMode(
+        QAbstractItemView::ScrollPerPixel
+    );
+
+    recentTable_->verticalScrollBar()->setSingleStep(12);
+
+    recentTable_->verticalScrollBar()->setPageStep(100);
+
+    // Table headers
+    QHeaderView* header =
+        recentTable_->horizontalHeader();
+
+    header->setHighlightSections(false);
+
+    header->setMinimumSectionSize(65);
+
+    header->setDefaultAlignment(Qt::AlignCenter);
+
+    header->setSectionResizeMode(
+        QHeaderView::Interactive
+    );
+
+    recentTable_->setColumnWidth(0, 75);
+    recentTable_->setColumnWidth(1, 90);
+    recentTable_->setColumnWidth(2, 105);
+    recentTable_->setColumnWidth(3, 100);
+    recentTable_->setColumnWidth(5, 100);
+
+    header->setSectionResizeMode(
+        4,
+        QHeaderView::Stretch
+    );
+
+    recentTable_->verticalHeader()->setDefaultSectionSize(
+        40
+    );
+
+    // Better readability
+    recentTable_->setStyleSheet(
+        "QTableWidget#RecentAlertsTable {"
+        " background:#111C2E;"
+        " alternate-background-color:#152238;"
+        " color:#E5EDF7;"
+        " border:1px solid #223450;"
+        " border-radius:8px;"
+        " selection-background-color:#164E63;"
+        " selection-color:#FFFFFF;"
+        "}"
+        "QTableWidget#RecentAlertsTable::item {"
+        " padding:7px;"
+        " border-bottom:1px solid #223450;"
+        "}"
+        "QTableWidget#RecentAlertsTable::item:selected {"
+        " background:#164E63;"
+        "}"
+        "QHeaderView::section {"
+        " background:#172438;"
+        " color:#8FA3BF;"
+        " padding:9px 5px;"
+        " border:none;"
+        " border-bottom:1px solid #223450;"
+        " font-weight:600;"
+        " font-size:8pt;"
+        "}"
+        "QScrollBar:vertical {"
+        " background:#111C2E;"
+        " width:8px;"
+        " margin:2px;"
+        " border-radius:4px;"
+        "}"
+        "QScrollBar::handle:vertical {"
+        " background:#36506E;"
+        " min-height:25px;"
+        " border-radius:4px;"
+        "}"
+        "QScrollBar::handle:vertical:hover {"
+        " background:#22D3EE;"
+        "}"
+        "QScrollBar::add-line:vertical,"
+        "QScrollBar::sub-line:vertical {"
+        " height:0px;"
+        "}"
+    );
+
+    alertLayout->addWidget(recentTable_);
+
     bottom->addWidget(alertCard, 3);
 
+    // ================= PROCESSING STATUS =================
+
     auto* statusCard = Theme::makeCard();
-    auto* sl = new QVBoxLayout(statusCard);
-    sl->setContentsMargins(16, 14, 16, 14);
-    sl->setSpacing(8);
-    sl->addWidget(Theme::makeSectionTitle("Processing & Model Status"));
+
+    auto* statusLayout = new QVBoxLayout(statusCard);
+
+    statusLayout->setContentsMargins(
+        16, 14, 16, 14
+    );
+
+    statusLayout->setSpacing(10);
+
+    statusLayout->addWidget(
+        Theme::makeSectionTitle(
+            "Processing & Model Status"
+        )
+    );
+
     stateLabel_ = new QLabel;
+
+    stateLabel_->setTextFormat(Qt::RichText);
+
     progress_ = new QProgressBar;
+
+    progress_->setRange(0, 100);
+
+    progress_->setTextVisible(true);
+
+    progress_->setFixedHeight(12);
+
+    progress_->setStyleSheet(
+        "QProgressBar {"
+        " background:#111C2E;"
+        " border:1px solid #223450;"
+        " border-radius:6px;"
+        " text-align:center;"
+        "}"
+        "QProgressBar::chunk {"
+        " background:#22D3EE;"
+        " border-radius:5px;"
+        "}"
+    );
+
     progressLabel_ = Theme::makeMutedLabel("");
+
     modelLabel_ = new QLabel;
+
+    modelLabel_->setTextFormat(Qt::RichText);
+
     metricsLabel_ = new QLabel;
+
     metricsLabel_->setTextFormat(Qt::RichText);
-    sl->addWidget(stateLabel_);
-    sl->addWidget(progress_);
-    sl->addWidget(progressLabel_);
-    sl->addSpacing(6);
-    sl->addWidget(modelLabel_);
-    sl->addWidget(metricsLabel_);
-    sl->addStretch();
+
+    metricsLabel_->setWordWrap(true);
+
+    statusLayout->addWidget(stateLabel_);
+
+    statusLayout->addWidget(progress_);
+
+    statusLayout->addWidget(progressLabel_);
+
+    statusLayout->addSpacing(8);
+
+    statusLayout->addWidget(modelLabel_);
+
+    statusLayout->addWidget(metricsLabel_);
+
+    statusLayout->addStretch();
+
     bottom->addWidget(statusCard, 2);
+
     root->addLayout(bottom, 3);
 
+    // ================= TIMER & SIGNALS =================
+
     timer_ = new QTimer(this);
-    connect(timer_, &QTimer::timeout, this, &DashboardPage::refresh);
-    timer_->start(400);
-    connect(engine_, &DetectionEngine::stateChanged, this, &DashboardPage::refresh);
-    connect(engine_, &DetectionEngine::resultsReset, this, &DashboardPage::refresh);
+
+    connect(
+        timer_,
+        &QTimer::timeout,
+        this,
+        &DashboardPage::refresh
+    );
+
+    timer_->start(500);
+
+    connect(
+        engine_,
+        &DetectionEngine::stateChanged,
+        this,
+        &DashboardPage::refresh
+    );
+
+    connect(
+        engine_,
+        &DetectionEngine::resultsReset,
+        this,
+        &DashboardPage::refresh
+    );
+
+    connect(
+        engine_,
+        &DetectionEngine::datasetChanged,
+        this,
+        &DashboardPage::refresh
+    );
+
     refresh();
 }
 
-void DashboardPage::showEvent(QShowEvent*) { refresh(); }
+// ================= PAGE SHOW EVENT =================
+
+void DashboardPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+
+    refresh();
+}
+
+// ================= REFRESH DASHBOARD =================
 
 void DashboardPage::refresh()
 {
-    if (!isVisible()) return;
+    if (!isVisible() || !engine_)
+        return;
+
     const QLocale loc;
+
     const qint64 processed = engine_->processed();
-    const qint64 total = engine_->hasDataset() ? engine_->dataset()->size() : 0;
-    const AlertManager& am = engine_->alerts();
 
-    cardProcessed_->setValue(loc.toString(processed));
-    cardProcessed_->setSubtitle(total ? QString("of %1 in dataset").arg(loc.toString(total)) : "No dataset loaded");
-    cardNormal_->setValue(loc.toString(engine_->normalCount()));
-    cardNormal_->setSubtitle("Classified as normal");
-    cardSuspicious_->setValue(loc.toString(engine_->suspiciousCount()));
-    cardSuspicious_->setSubtitle(processed ? QString("%1% of processed").arg(engine_->suspiciousCount() * 100.0 / processed, 0, 'f', 1) : "-");
-    cardAlerts_->setValue(loc.toString(static_cast<qint64>(am.totalCount())));
-    cardAlerts_->setSubtitle(QString("%1 waiting in heap").arg(loc.toString(static_cast<qint64>(am.pendingCount()))));
-    cardHigh_->setValue(loc.toString(engine_->highPriorityAlerts()));
-    cardHigh_->setSubtitle("Critical + High");
+    const qint64 total =
+        engine_->hasDataset()
+            ? engine_->dataset()->size()
+            : 0;
 
-    // charts
-    QVector<double> normal, susp;
-    for (const ActivityPoint& p : engine_->activity()) { normal << p.normal; susp << p.suspicious; }
-    activityChart_->setData({ normal, susp });
-    donut_->setValues({ "Normal", "Suspicious" }, { double(engine_->normalCount()), double(engine_->suspiciousCount()) },
-                      { Theme::Success, Theme::Danger });
-    donut_->setCenterText(loc.toString(processed), "records");
+    const AlertManager& alertManager =
+        engine_->alerts();
 
-    // recent alerts (newest first)
-    AlertTableHelper::fillRecent(recentTable_, am, 8);
+    // ================= STATISTICS =================
 
-    // status
-    stateLabel_->setText(QString("System state: <b>%1</b>").arg(engine_->stateText()));
-    progress_->setValue(total ? static_cast<int>(processed * 100 / total) : 0);
-    progressLabel_->setText(QString("%1 / %2 records  |  %3 records/s")
-                                .arg(loc.toString(processed), loc.toString(total))
-                                .arg(engine_->throughput(), 0, 'f', 0));
-    modelLabel_->setText(QString("Model: <b>Hoeffding Tree</b> - %1").arg(engine_->modelStatus()));
-    const ConfusionMatrix& m = engine_->metrics();
-    if (m.hasData())
-        metricsLabel_->setText(QString("<span style='color:#8FA3BF'>Accuracy</span> <b>%1%</b> &nbsp; "
-                                       "<span style='color:#8FA3BF'>Precision</span> <b>%2%</b><br>"
-                                       "<span style='color:#8FA3BF'>Recall</span> <b>%3%</b> &nbsp; "
-                                       "<span style='color:#8FA3BF'>F1</span> <b>%4%</b>")
-                                   .arg(m.accuracy() * 100, 0, 'f', 1).arg(m.precision() * 100, 0, 'f', 1)
-                                   .arg(m.recall() * 100, 0, 'f', 1).arg(m.f1() * 100, 0, 'f', 1));
+    cardProcessed_->setValue(
+        loc.toString(processed)
+    );
+
+    cardProcessed_->setSubtitle(
+        total
+            ? QString("of %1 records").arg(loc.toString(total))
+            : "No dataset loaded"
+    );
+
+    cardNormal_->setValue(
+        loc.toString(engine_->normalCount())
+    );
+
+    cardNormal_->setSubtitle(
+        "Classified as normal"
+    );
+
+    cardSuspicious_->setValue(
+        loc.toString(engine_->suspiciousCount())
+    );
+
+    cardSuspicious_->setSubtitle(
+        processed
+            ? QString("%1% of processed").arg(
+                engine_->suspiciousCount()
+                    * 100.0 / processed,
+                0,
+                'f',
+                1
+            )
+            : "-"
+    );
+
+    cardAlerts_->setValue(
+        loc.toString(
+            static_cast<qint64>(
+                alertManager.totalCount()
+            )
+        )
+    );
+
+    cardAlerts_->setSubtitle(
+        QString("%1 pending review").arg(
+            loc.toString(
+                static_cast<qint64>(
+                    alertManager.pendingCount()
+                )
+            )
+        )
+    );
+
+    cardHigh_->setValue(
+        loc.toString(engine_->highPriorityAlerts())
+    );
+
+    cardHigh_->setSubtitle(
+        "Critical + High"
+    );
+
+    // ================= ACTIVITY CHART =================
+
+    QVector<double> normal;
+    QVector<double> suspicious;
+
+    for (const ActivityPoint& point : engine_->activity())
+    {
+        normal << point.normal;
+
+        suspicious << point.suspicious;
+    }
+
+    activityChart_->setData({
+        normal,
+        suspicious
+    });
+
+    // ================= DONUT CHART =================
+
+    donut_->setValues(
+        {"Normal", "Suspicious"},
+        {
+            double(engine_->normalCount()),
+            double(engine_->suspiciousCount())
+        },
+        {
+            Theme::Success,
+            Theme::Danger
+        }
+    );
+
+    donut_->setCenterText(
+        loc.toString(processed),
+        "records"
+    );
+
+    // ================= RECENT ALERTS =================
+
+    AlertTableHelper::fillRecent(
+        recentTable_,
+        alertManager,
+        8
+    );
+
+    // Add full text as tooltip for readable table cells.
+    for (int row = 0; row < recentTable_->rowCount(); ++row)
+    {
+        for (
+            int column = 0;
+            column < recentTable_->columnCount();
+            ++column
+        )
+        {
+            QTableWidgetItem* item =
+                recentTable_->item(row, column);
+
+            if (item)
+                item->setToolTip(item->text());
+        }
+    }
+
+    // ================= SYSTEM STATUS =================
+
+    stateLabel_->setText(
+        QString("System state: <b>%1</b>")
+            .arg(engine_->stateText())
+    );
+
+    const int percentage =
+        total > 0
+            ? static_cast<int>(
+                processed * 100 / total
+            )
+            : 0;
+
+    progress_->setValue(
+        qBound(0, percentage, 100)
+    );
+
+    progressLabel_->setText(
+        QString("%1 / %2 records | %3 records/s")
+            .arg(loc.toString(processed))
+            .arg(loc.toString(total))
+            .arg(engine_->throughput(), 0, 'f', 0)
+    );
+
+    modelLabel_->setText(
+        QString("Model: <b>Hoeffding Tree</b> - %1")
+            .arg(engine_->modelStatus())
+    );
+
+    // ================= PERFORMANCE METRICS =================
+
+    const ConfusionMatrix& metrics =
+        engine_->metrics();
+
+    if (metrics.hasData())
+    {
+        metricsLabel_->setText(
+            QString(
+                "<span style='color:#8FA3BF'>Accuracy</span> "
+                "<b>%1%</b><br>"
+                "<span style='color:#8FA3BF'>Precision</span> "
+                "<b>%2%</b><br>"
+                "<span style='color:#8FA3BF'>Recall</span> "
+                "<b>%3%</b><br>"
+                "<span style='color:#8FA3BF'>F1-Score</span> "
+                "<b>%4%</b>"
+            )
+            .arg(
+                metrics.accuracy() * 100,
+                0, 'f', 2
+            )
+            .arg(
+                metrics.precision() * 100,
+                0, 'f', 2
+            )
+            .arg(
+                metrics.recall() * 100,
+                0, 'f', 2
+            )
+            .arg(
+                metrics.f1() * 100,
+                0, 'f', 2
+            )
+        );
+    }
     else
-        metricsLabel_->setText("<span style='color:#8FA3BF'>Performance: N/A (no evaluated labeled records yet)</span>");
+    {
+        metricsLabel_->setText(
+            "<span style='color:#8FA3BF'>"
+            "Performance: N/A"
+            "<br>No evaluated labeled records yet"
+            "</span>"
+        );
+    }
 }

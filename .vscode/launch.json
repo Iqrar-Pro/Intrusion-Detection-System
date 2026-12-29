@@ -1,0 +1,25 @@
+
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Intrusion Detection System",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/IntrusionDetection.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build",
+            "environment": [
+                {
+                    "name": "PATH",
+                    "value": "D:\\VS studio code setup\\QT\\6.12.1\\mingw_64\\bin;D:\\VS studio code setup\\QT\\Tools\\mingw1510_64\\bin;${env:PATH}"
+                }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "D:\\VS studio code setup\\QT\\Tools\\mingw1510_64\\bin\\gdb.exe",
+            "preLaunchTask": "Build Intrusion Detection"
+        }
+    ]
+}

@@ -1,229 +1,639 @@
+
 #include "HoeffdingTree.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
-namespace {
+namespace
+{
 
 double entropy2(double a, double b)
 {
-    const double t = a + b;
-    if (t <= 0.0) return 0.0;
-    double h = 0.0;
-    if (a > 0.0) h -= (a / t) * std::log2(a / t);
-    if (b > 0.0) h -= (b / t) * std::log2(b / t);
-    return h;
-}
+    const double total = a + b;
 
-// Estimated fraction of class c with value <= t, using a Gaussian fitted to the values seen.
-double gaussianCdf(double n, double mean, double m2, double t)
-{
-    if (n <= 0.0) return 0.0;
-    const double var = n > 1.0 ? m2 / (n - 1.0) : 0.0;
-    const double sd = std::sqrt(var);
-    if (sd < 1e-12) return mean <= t ? 1.0 : 0.0;
-    return 0.5 * (1.0 + std::erf((t - mean) / (sd * 1.4142135623730951)));
+    if (total <= 0.0)
+        return 0.0;
+
+    double result = 0.0;
+
+    if (a > 0.0)
+    {
+        const double p = a / total;
+        result -= p * std::log2(p);
+    }
+
+    if (b > 0.0)
+    {
+        const double p = b / total;
+        result -= p * std::log2(p);
+    }
+
+    return result;
 }
 
 } // namespace
 
-double HoeffdingTree::hoeffdingBound(double range, double delta, double n)
+double HoeffdingTree::hoeffdingBound(
+    double range,
+    double delta,
+    double n)
 {
-    if (n <= 0.0) return 1.0;
-    return std::sqrt((range * range * std::log(1.0 / delta)) / (2.0 * n));
+    if (n <= 0.0)
+        return 1.0;
+
+    if (delta <= 0.0 || delta >= 1.0)
+        delta = 0.05;
+
+    return std::sqrt(
+        (range * range * std::log(1.0 / delta)) / (2.0 * n)
+    );
 }
 
-void HoeffdingTree::configure(std::vector<FeatureSpec> features, const HoeffdingParams& params)
+void HoeffdingTree::configure(
+    std::vector<FeatureSpec> features,
+    const HoeffdingParams& params)
 {
     features_ = std::move(features);
+
     params_ = params;
+
+    if (params_.gracePeriod < 1)
+        params_.gracePeriod = 1;
+
+    if (params_.maxDepth < 1)
+        params_.maxDepth = 1;
+
+    if (params_.maxNodes < 3)
+        params_.maxNodes = 3;
+
+    if (params_.delta <= 0.0 || params_.delta >= 1.0)
+        params_.delta = 0.05;
+
+    if (params_.tau <= 0.0)
+        params_.tau = 0.05;
+
     reset();
 }
 
 void HoeffdingTree::reset()
 {
     instances_ = 0;
+
     splitLog_.clear();
+
     splitCount_ = 0;
+
     splitsPerFeature_.assign(features_.size(), 0);
+
     root_ = makeNode(0, {{0.0, 0.0}});
-    nodeCount_ = 1; leafCount_ = 1; depth_ = 0;
+
+    nodeCount_ = 1;
+
+    leafCount_ = 1;
+
+    depth_ = 0;
 }
 
-std::unique_ptr<HoeffdingTree::Node> HoeffdingTree::makeNode(int depth, const std::array<double, 2>& counts) const
+std::unique_ptr<HoeffdingTree::Node>
+HoeffdingTree::makeNode(
+    int depth,
+    const std::array<double, 2>& counts) const
 {
     auto node = std::make_unique<Node>();
+
     node->depth = depth;
+
     node->counts = counts;
+
     node->lastCheck = counts[0] + counts[1];
+
     node->observers.resize(features_.size());
+
     for (size_t j = 0; j < features_.size(); ++j)
+    {
         if (features_[j].nominal)
-            node->observers[j].nominal.assign(static_cast<size_t>(std::max(1, features_[j].numCategories)), {{0.0, 0.0}});
+        {
+            const int categories =
+                std::max(1, features_[j].numCategories);
+
+            node->observers[j].nominal.assign(
+                static_cast<size_t>(categories),
+                {{0.0, 0.0}}
+            );
+        }
+    }
+
     return node;
 }
 
-int HoeffdingTree::childIndex(const Node& node, const float* x)
+int HoeffdingTree::childIndex(
+    const Node& node,
+    const float* x)
 {
-    const float v = x[node.attr];
-    if (std::isnan(v)) return 0;                       // missing value: first branch
-    if (node.nominalSplit) {
-        const int idx = static_cast<int>(v);
-        return std::max(0, std::min(idx, static_cast<int>(node.children.size()) - 1));
+    const float value = x[node.attr];
+
+    if (std::isnan(value))
+        return 0;
+
+    if (node.nominalSplit)
+    {
+        const int index = static_cast<int>(value);
+
+        return std::max(
+            0,
+            std::min(
+                index,
+                static_cast<int>(node.children.size()) - 1
+            )
+        );
     }
-    return static_cast<double>(v) <= node.threshold ? 0 : 1;
+
+    return static_cast<double>(value) <= node.threshold ? 0 : 1;
 }
 
 void HoeffdingTree::train(const float* x, int label)
 {
-    if (!root_ || (label != 0 && label != 1)) return;
+    if (!root_ || !x)
+        return;
+
+    if (label != 0 && label != 1)
+        return;
+
+    if (features_.empty())
+        return;
 
     Node* node = root_.get();
-    while (!node->leaf) node = node->children[static_cast<size_t>(childIndex(*node, x))].get();
 
+    // Find the leaf where this record belongs.
+    while (!node->leaf)
+    {
+        const int index = childIndex(*node, x);
+
+        node = node->children[
+            static_cast<size_t>(index)
+        ].get();
+    }
+
+    // Update class counts.
     node->counts[static_cast<size_t>(label)] += 1.0;
-    for (size_t j = 0; j < features_.size(); ++j) {
-        const float v = x[j];
-        if (std::isnan(v)) continue;
-        Observer& o = node->observers[j];
-        if (features_[j].nominal) {
-            const int idx = std::max(0, std::min(static_cast<int>(v), static_cast<int>(o.nominal.size()) - 1));
-            o.nominal[static_cast<size_t>(idx)][static_cast<size_t>(label)] += 1.0;
-        } else {
-            NumericStats& s = o.numeric;
-            const double d = v;
-            s.n[label] += 1.0;
-            const double delta = d - s.mean[label];
-            s.mean[label] += delta / s.n[label];
-            s.m2[label] += delta * (d - s.mean[label]);
-            s.minV = std::min(s.minV, d);
-            s.maxV = std::max(s.maxV, d);
+
+    // Update feature observers.
+    for (size_t j = 0; j < features_.size(); ++j)
+    {
+        const float value = x[j];
+
+        if (std::isnan(value))
+            continue;
+
+        Observer& observer = node->observers[j];
+
+        if (features_[j].nominal)
+        {
+            if (observer.nominal.empty())
+                continue;
+
+            const int index = std::max(
+                0,
+                std::min(
+                    static_cast<int>(value),
+                    static_cast<int>(observer.nominal.size()) - 1
+                )
+            );
+
+            observer.nominal[
+                static_cast<size_t>(index)
+            ][static_cast<size_t>(label)] += 1.0;
+        }
+        else
+        {
+            NumericStats& stats = observer.numeric;
+
+            const double d = static_cast<double>(value);
+
+            stats.n[label] += 1.0;
+
+            const double delta = d - stats.mean[label];
+
+            stats.mean[label] += delta / stats.n[label];
+
+            stats.m2[label] +=
+                delta * (d - stats.mean[label]);
+
+            stats.minV = std::min(stats.minV, d);
+
+            stats.maxV = std::max(stats.maxV, d);
+
+            // Keep a bounded sample for numeric split evaluation.
+            constexpr size_t MAX_SAMPLES = 4096;
+
+            if (stats.samples.size() < MAX_SAMPLES)
+            {
+                stats.samples.emplace_back(d, label);
+            }
+            else
+            {
+                const unsigned long long seen =
+                    static_cast<unsigned long long>(
+                        stats.n[0] + stats.n[1]
+                    );
+
+                unsigned long long hash =
+                    seen + 0x9e3779b97f4a7c15ull;
+
+                hash = (hash ^ (hash >> 30))
+                       * 0xbf58476d1ce4e5b9ull;
+
+                hash = (hash ^ (hash >> 27))
+                       * 0x94d049bb133111ebull;
+
+                hash ^= (hash >> 31);
+
+                const unsigned long long slot = hash % seen;
+
+                if (slot < MAX_SAMPLES)
+                {
+                    stats.samples[
+                        static_cast<size_t>(slot)
+                    ] = {d, label};
+                }
+            }
         }
     }
+
     ++instances_;
 
-    const double n = node->counts[0] + node->counts[1];
-    if (n - node->lastCheck >= params_.gracePeriod) {
-        node->lastCheck = n;
-        if (node->depth < params_.maxDepth && nodeCount_ < params_.maxNodes
-            && node->counts[0] > 0.0 && node->counts[1] > 0.0)
+    const double total =
+        node->counts[0] + node->counts[1];
+
+    // Check for a possible split after each grace period.
+    if (total - node->lastCheck >= params_.gracePeriod)
+    {
+        node->lastCheck = total;
+
+        if (node->depth < params_.maxDepth
+            && nodeCount_ < params_.maxNodes
+            && node->counts[0] > 0.0
+            && node->counts[1] > 0.0)
+        {
             attemptSplit(node);
+        }
     }
 }
 
-HoeffdingTree::Candidate HoeffdingTree::evaluateNominal(const Node& leaf, int j) const
+HoeffdingTree::Candidate
+HoeffdingTree::evaluateNominal(
+    const Node& leaf,
+    int j) const
 {
-    Candidate c;
-    const auto& cats = leaf.observers[static_cast<size_t>(j)].nominal;
-    double t0 = 0, t1 = 0;
+    Candidate candidate;
+
+    const auto& categories =
+        leaf.observers[static_cast<size_t>(j)].nominal;
+
+    if (categories.size() < 2)
+        return candidate;
+
+    double totalNormal = 0.0;
+
+    double totalThreat = 0.0;
+
     int nonEmpty = 0;
-    for (const auto& k : cats) { t0 += k[0]; t1 += k[1]; if (k[0] + k[1] > 0) ++nonEmpty; }
-    const double total = t0 + t1;
-    if (total <= 0 || nonEmpty < 2) return c;
-    double after = 0;
-    for (const auto& k : cats) after += ((k[0] + k[1]) / total) * entropy2(k[0], k[1]);
-    c.attr = j;
-    c.merit = entropy2(t0, t1) - after;
-    c.dist = cats;
-    return c;
+
+    for (const auto& category : categories)
+    {
+        totalNormal += category[0];
+
+        totalThreat += category[1];
+
+        if (category[0] + category[1] > 0.0)
+            ++nonEmpty;
+    }
+
+    const double total = totalNormal + totalThreat;
+
+    if (total <= 0.0 || nonEmpty < 2)
+        return candidate;
+
+    double afterSplit = 0.0;
+
+    for (const auto& category : categories)
+    {
+        const double branchTotal =
+            category[0] + category[1];
+
+        if (branchTotal <= 0.0)
+            continue;
+
+        afterSplit +=
+            (branchTotal / total)
+            * entropy2(category[0], category[1]);
+    }
+
+    candidate.attr = j;
+
+    candidate.merit =
+        entropy2(totalNormal, totalThreat) - afterSplit;
+
+    candidate.dist = categories;
+
+    return candidate;
 }
 
-HoeffdingTree::Candidate HoeffdingTree::evaluateNumeric(const Node& leaf, int j) const
+HoeffdingTree::Candidate
+HoeffdingTree::evaluateNumeric(
+    const Node& leaf,
+    int j) const
 {
-    Candidate c;
-    const NumericStats& s = leaf.observers[static_cast<size_t>(j)].numeric;
-    const double total = s.n[0] + s.n[1];
-    if (total <= 0 || !(s.maxV > s.minV)) return c;
-    const double pre = entropy2(s.n[0], s.n[1]);
+    Candidate candidate;
 
-    const int K = 10;                                  // number of candidate thresholds
-    double bestMerit = -1;
-    for (int k = 1; k <= K; ++k) {
-        const double t = s.minV + (s.maxV - s.minV) * k / (K + 1);
-        std::array<double, 2> left{{0, 0}}, right{{0, 0}};
-        for (int cl = 0; cl < 2; ++cl) {
-            const double p = gaussianCdf(s.n[cl], s.mean[cl], s.m2[cl], t);
-            left[static_cast<size_t>(cl)] = s.n[cl] * p;
-            right[static_cast<size_t>(cl)] = s.n[cl] * (1.0 - p);
+    const NumericStats& stats =
+        leaf.observers[static_cast<size_t>(j)].numeric;
+
+    const double total =
+        stats.n[0] + stats.n[1];
+
+    if (total < 2.0
+        || stats.samples.size() < 2
+        || !(stats.maxV > stats.minV))
+    {
+        return candidate;
+    }
+
+    // Sort observed values.
+    std::vector<std::pair<double, int>> sorted =
+        stats.samples;
+
+    std::sort(
+        sorted.begin(),
+        sorted.end(),
+        [](const auto& a, const auto& b)
+        {
+            return a.first < b.first;
         }
-        const double wl = left[0] + left[1], wr = right[0] + right[1];
-        if (wl <= 0 || wr <= 0) continue;
-        const double merit = pre - ((wl / total) * entropy2(left[0], left[1]) + (wr / total) * entropy2(right[0], right[1]));
-        if (merit > bestMerit) {
+    );
+
+    // Count sampled observations for each class.
+    std::array<double, 2> sampledClass{{0.0, 0.0}};
+
+    for (const auto& sample : sorted)
+    {
+        sampledClass[
+            static_cast<size_t>(sample.second)
+        ] += 1.0;
+    }
+
+    // If a class is absent from the sample, its distribution
+    // cannot be estimated reliably.
+    for (int c = 0; c < 2; ++c)
+    {
+        if (stats.n[c] > 0.0 && sampledClass[c] <= 0.0)
+            return candidate;
+    }
+
+    std::array<double, 2> left{{0.0, 0.0}};
+
+    std::array<double, 2> right = sampledClass;
+
+    const double preSplitEntropy =
+        entropy2(stats.n[0], stats.n[1]);
+
+    double bestMerit = -1.0;
+
+    for (size_t i = 0; i + 1 < sorted.size(); ++i)
+    {
+        const int label = sorted[i].second;
+
+        left[static_cast<size_t>(label)] += 1.0;
+
+        right[static_cast<size_t>(label)] -= 1.0;
+
+        // Equal adjacent values cannot form a useful threshold.
+        if (sorted[i].first == sorted[i + 1].first)
+            continue;
+
+        std::array<double, 2> weightedLeft{{0.0, 0.0}};
+
+        std::array<double, 2> weightedRight{{0.0, 0.0}};
+
+        // Scale sampled class counts to the full observed class counts.
+        for (int c = 0; c < 2; ++c)
+        {
+            const double scale =
+                stats.n[c] / sampledClass[c];
+
+            weightedLeft[c] = left[c] * scale;
+
+            weightedRight[c] = right[c] * scale;
+        }
+
+        const double leftTotal =
+            weightedLeft[0] + weightedLeft[1];
+
+        const double rightTotal =
+            weightedRight[0] + weightedRight[1];
+
+        if (leftTotal <= 0.0 || rightTotal <= 0.0)
+            continue;
+
+        const double afterSplit =
+            (leftTotal / total)
+                * entropy2(weightedLeft[0], weightedLeft[1])
+            +
+            (rightTotal / total)
+                * entropy2(weightedRight[0], weightedRight[1]);
+
+        const double merit =
+            preSplitEntropy - afterSplit;
+
+        if (merit > bestMerit)
+        {
             bestMerit = merit;
-            c.attr = j; c.merit = merit; c.threshold = t; c.dist = {left, right};
+
+            candidate.attr = j;
+
+            candidate.merit = merit;
+
+            candidate.threshold =
+                sorted[i].first
+                + (sorted[i + 1].first - sorted[i].first) * 0.5;
+
+            candidate.dist = {
+                weightedLeft,
+                weightedRight
+            };
         }
     }
-    return c;
+
+    return candidate;
 }
 
 void HoeffdingTree::attemptSplit(Node* leaf)
 {
-    Candidate best;
-    best.merit = -1.0;
-    double second = 0.0;                               // "do not split" counts as merit 0
+    if (!leaf || !leaf->leaf)
+        return;
 
-    for (size_t j = 0; j < features_.size(); ++j) {
-        Candidate c = features_[j].nominal ? evaluateNominal(*leaf, static_cast<int>(j))
-                                           : evaluateNumeric(*leaf, static_cast<int>(j));
-        if (c.attr < 0) continue;
-        if (c.merit > best.merit) {
-            if (best.attr >= 0) second = std::max(second, best.merit);
-            best = std::move(c);
-        } else {
-            second = std::max(second, c.merit);
+    Candidate best;
+
+    best.merit = -1.0;
+
+    double secondBest = 0.0;
+
+    // Evaluate all available features.
+    for (size_t j = 0; j < features_.size(); ++j)
+    {
+        Candidate current =
+            features_[j].nominal
+                ? evaluateNominal(*leaf, static_cast<int>(j))
+                : evaluateNumeric(*leaf, static_cast<int>(j));
+
+        if (current.attr < 0)
+            continue;
+
+        if (current.merit > best.merit)
+        {
+            if (best.attr >= 0)
+                secondBest = std::max(secondBest, best.merit);
+
+            best = std::move(current);
+        }
+        else
+        {
+            secondBest =
+                std::max(secondBest, current.merit);
         }
     }
-    if (best.attr < 0 || best.merit <= 1e-9) return;
 
-    const double n = leaf->counts[0] + leaf->counts[1];
-    const double eps = hoeffdingBound(1.0, params_.delta, n);      // R = log2(2 classes) = 1
-    if (!((best.merit - second > eps) || (eps < params_.tau))) return;
+    if (best.attr < 0 || best.merit <= 1e-9)
+        return;
 
-    // ---- perform the split
+    const double n =
+        leaf->counts[0] + leaf->counts[1];
+
+    const double epsilon =
+        hoeffdingBound(1.0, params_.delta, n);
+
+    // Standard Hoeffding decision rule:
+    // split if the best feature is statistically better,
+    // or if the tie threshold has been reached.
+    const bool shouldSplit =
+        (best.merit - secondBest > epsilon)
+        || (epsilon < params_.tau);
+
+    if (!shouldSplit)
+        return;
+
+    if (best.dist.size() < 2)
+        return;
+
+    const int childCount =
+        static_cast<int>(best.dist.size());
+
+    if (nodeCount_ + childCount > params_.maxNodes)
+        return;
+
+    // Create the split.
     leaf->leaf = false;
+
     leaf->attr = best.attr;
-    leaf->nominalSplit = features_[static_cast<size_t>(best.attr)].nominal;
+
+    leaf->nominalSplit =
+        features_[static_cast<size_t>(best.attr)].nominal;
+
     leaf->threshold = best.threshold;
-    for (const auto& d : best.dist) leaf->children.push_back(makeNode(leaf->depth + 1, d));
+
+    for (const auto& distribution : best.dist)
+    {
+        leaf->children.push_back(
+            makeNode(leaf->depth + 1, distribution)
+        );
+    }
+
+    // Free leaf-only observers.
     leaf->observers.clear();
+
     leaf->observers.shrink_to_fit();
 
-    const int added = static_cast<int>(leaf->children.size());
-    nodeCount_ += added;
-    leafCount_ += added - 1;
-    depth_ = std::max(depth_, leaf->depth + 1);
-    ++splitCount_;
-    ++splitsPerFeature_[static_cast<size_t>(best.attr)];
+    nodeCount_ += childCount;
 
-    SplitEvent ev;
-    ev.instances = instances_;
-    ev.feature = features_[static_cast<size_t>(best.attr)].name;
-    ev.nominal = leaf->nominalSplit;
-    ev.threshold = best.threshold;
-    ev.gain = best.merit;
-    ev.secondGain = second;
-    ev.epsilon = eps;
-    ev.depth = leaf->depth;
-    splitLog_.push_back(ev);
-    if (splitLog_.size() > 500) splitLog_.erase(splitLog_.begin());
+    leafCount_ += childCount - 1;
+
+    depth_ = std::max(depth_, leaf->depth + 1);
+
+    ++splitCount_;
+
+    ++splitsPerFeature_[
+        static_cast<size_t>(best.attr)
+    ];
+
+    // Save split information for analytics.
+    SplitEvent event;
+
+    event.instances = instances_;
+
+    event.feature =
+        features_[static_cast<size_t>(best.attr)].name;
+
+    event.nominal = leaf->nominalSplit;
+
+    event.threshold = best.threshold;
+
+    event.gain = best.merit;
+
+    event.secondGain = secondBest;
+
+    event.epsilon = epsilon;
+
+    event.depth = leaf->depth;
+
+    splitLog_.push_back(event);
+
+    if (splitLog_.size() > 500)
+        splitLog_.erase(splitLog_.begin());
 }
 
 TreePrediction HoeffdingTree::predict(const float* x) const
 {
-    TreePrediction p;
-    if (!root_ || instances_ == 0) return p;           // untrained: never claim an attack
-    p.modelTrained = true;
+    TreePrediction prediction;
+
+    if (!root_ || !x || instances_ == 0)
+        return prediction;
+
+    prediction.modelTrained = true;
 
     const Node* node = root_.get();
+
     const Node* fallback = node;
-    while (!node->leaf) {
+
+    // Traverse the tree to reach the correct leaf.
+    while (!node->leaf)
+    {
         fallback = node;
-        node = node->children[static_cast<size_t>(childIndex(*node, x))].get();
+
+        const int index = childIndex(*node, x);
+
+        node = node->children[
+            static_cast<size_t>(index)
+        ].get();
     }
-    std::array<double, 2> c = node->counts;
-    if (c[0] + c[1] <= 0.0) c = fallback->counts;      // empty branch: use parent's knowledge
-    p.probSuspicious = (c[1] + 1.0) / (c[0] + c[1] + 2.0);   // Laplace smoothing
-    p.label = p.probSuspicious >= 0.5 ? 1 : 0;
-    return p;
+
+    std::array<double, 2> counts = node->counts;
+
+    // If a branch has no training examples, use parent counts.
+    if (counts[0] + counts[1] <= 0.0)
+        counts = fallback->counts;
+
+    const double total = counts[0] + counts[1];
+
+    if (total <= 0.0)
+        return prediction;
+
+    // Laplace smoothing.
+    prediction.probSuspicious =
+        (counts[1] + 1.0) / (total + 2.0);
+
+    prediction.label =
+        prediction.probSuspicious >= 0.5 ? 1 : 0;
+
+    return prediction;
 }
