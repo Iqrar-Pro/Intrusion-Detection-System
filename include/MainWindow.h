@@ -1,49 +1,27 @@
-
 #pragma once
-
 #include "DetectionEngine.h"
 #include <QMainWindow>
-
 class QButtonGroup;
 class QLabel;
 class QStackedWidget;
-class QTimer;
-class ResultsPage;
 
-class MainWindow : public QMainWindow
-{
+class MainWindow : public QMainWindow {
     Q_OBJECT
-
 public:
     explicit MainWindow(QWidget* parent = nullptr);
-
-private slots:
     void navigate(int index);
-    void updateStatus();
-
+    int pageCount() const;
+    DetectionEngine& engine() { return engine_; }
+protected:
+    void closeEvent(QCloseEvent* e) override;
 private:
-    QWidget* wrapInScroll(QWidget* page);
-
-    void setPill(
-        QLabel* label,
-        const QString& text,
-        const QColor& color
-    );
-
+    void updateStatus();
+    void applyAppearance();
+    void saveScan();
     DetectionEngine engine_;
-
     QStackedWidget* stack_;
     QButtonGroup* navGroup_;
-
-    QLabel* pageTitle_;
-
-    QLabel* systemPill_;
-    QLabel* modelPill_;
-    QLabel* datasetPill_;
-
-    ResultsPage* resultsPage_;
-
+    QWidget* top_;
+    QLabel *pageTitle_, *systemPill_, *modelPill_, *datasetPill_, *riskPill_;
     QStringList titles_;
-
-    QTimer* statusTimer_;
 };

@@ -9,6 +9,7 @@
 #include <QWidget>
 
 class DatasetLoader;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
@@ -29,6 +30,7 @@ private slots:
     void browse();
     void createDemo();
     void loadDataset();
+    void newScan();
 
 private:
     void openFile(const QString& path);
@@ -42,6 +44,7 @@ private:
     QString path_;
 
     QLineEdit* pathEdit_;
+    QComboBox* labelCombo_;
 
     QPushButton* browseBtn_;
     QPushButton* demoBtn_;

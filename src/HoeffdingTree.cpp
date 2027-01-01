@@ -32,6 +32,26 @@ double entropy2(double a, double b)
     return result;
 }
 
+// Compact, deterministic 64-bit generator for reservoir sampling. Rejection
+// sampling below removes modulo bias without storing a heavyweight RNG per leaf.
+std::uint64_t nextRandom(std::uint64_t& state)
+{
+    if (state == 0) state = 0x9E3779B97F4A7C15ull;
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    return state * 0x2545F4914F6CDD1Dull;
+}
+
+std::uint64_t boundedRandom(std::uint64_t& state, std::uint64_t bound)
+{
+    const std::uint64_t threshold = (std::uint64_t(0) - bound) % bound;
+    for (;;) {
+        const std::uint64_t value = nextRandom(state);
+        if (value >= threshold) return value % bound;
+    }
+}
+
 } // namespace
 
 double HoeffdingTree::hoeffdingBound(
@@ -175,6 +195,13 @@ void HoeffdingTree::train(const float* x, int label)
         ].get();
     }
 
+    // Score both leaf predictors on this record before learning it.
+    if (node->counts[0] + node->counts[1] > 0.0)
+    {
+        if ((node->counts[1] >= node->counts[0]) == (label == 1)) node->majorityHits += 1.0;
+        if ((bayesProbability(*node, x) >= 0.5) == (label == 1)) node->bayesHits += 1.0;
+    }
+
     // Update class counts.
     node->counts[static_cast<size_t>(label)] += 1.0;
 
@@ -224,39 +251,27 @@ void HoeffdingTree::train(const float* x, int label)
 
             stats.maxV = std::max(stats.maxV, d);
 
-            // Keep a bounded sample for numeric split evaluation.
-            constexpr size_t MAX_SAMPLES = 4096;
-
-            if (stats.samples.size() < MAX_SAMPLES)
-            {
-                stats.samples.emplace_back(d, label);
+            // Class-aware reservoir sampling: keep a bounded, uniform sample
+            // for each class so rare attacks remain represented during split search.
+            constexpr size_t MAX_SAMPLES_PER_CLASS = 1024;
+            const size_t classIndex = static_cast<size_t>(label);
+            auto& sample = stats.samples[classIndex];
+            auto& seen = stats.sampleSeen[classIndex];
+            auto& randomState = stats.samplerState[classIndex];
+            ++seen;
+            if (randomState == 0) {
+                randomState = 0xC1B3A6D5E7F90123ull
+                    ^ (static_cast<std::uint64_t>(j + 1) * 0x9E3779B97F4A7C15ull)
+                    ^ (static_cast<std::uint64_t>(node->depth + 1) * 0xBF58476D1CE4E5B9ull)
+                    ^ (static_cast<std::uint64_t>(classIndex + 1) * 0x94D049BB133111EBull)
+                    ^ (static_cast<std::uint64_t>(instances_ + 1) * 0xD6E8FEB86659FD93ull);
             }
-            else
-            {
-                const unsigned long long seen =
-                    static_cast<unsigned long long>(
-                        stats.n[0] + stats.n[1]
-                    );
-
-                unsigned long long hash =
-                    seen + 0x9e3779b97f4a7c15ull;
-
-                hash = (hash ^ (hash >> 30))
-                       * 0xbf58476d1ce4e5b9ull;
-
-                hash = (hash ^ (hash >> 27))
-                       * 0x94d049bb133111ebull;
-
-                hash ^= (hash >> 31);
-
-                const unsigned long long slot = hash % seen;
-
-                if (slot < MAX_SAMPLES)
-                {
-                    stats.samples[
-                        static_cast<size_t>(slot)
-                    ] = {d, label};
-                }
+            if (sample.size() < MAX_SAMPLES_PER_CLASS) {
+                sample.push_back(d);
+            } else {
+                const std::uint64_t slot = boundedRandom(randomState, seen);
+                if (slot < MAX_SAMPLES_PER_CLASS)
+                    sample[static_cast<size_t>(slot)] = d;
             }
         }
     }
@@ -354,15 +369,22 @@ HoeffdingTree::evaluateNumeric(
         stats.n[0] + stats.n[1];
 
     if (total < 2.0
-        || stats.samples.size() < 2
+        || stats.samples[0].size() + stats.samples[1].size() < 2
         || !(stats.maxV > stats.minV))
     {
         return candidate;
     }
 
-    // Sort observed values.
-    std::vector<std::pair<double, int>> sorted =
-        stats.samples;
+    // Merge the two bounded class reservoirs. Each class is sampled uniformly,
+    // which protects rare classes and keeps memory bounded per numeric observer.
+    std::vector<std::pair<double, int>> sorted;
+    sorted.reserve(stats.samples[0].size() + stats.samples[1].size());
+    for (int c = 0; c < 2; ++c) {
+        for (double value : stats.samples[static_cast<size_t>(c)])
+            sorted.emplace_back(value, c);
+    }
+    if (sorted.size() < 2)
+        return candidate;
 
     std::sort(
         sorted.begin(),
@@ -373,23 +395,10 @@ HoeffdingTree::evaluateNumeric(
         }
     );
 
-    // Count sampled observations for each class.
-    std::array<double, 2> sampledClass{{0.0, 0.0}};
-
-    for (const auto& sample : sorted)
-    {
-        sampledClass[
-            static_cast<size_t>(sample.second)
-        ] += 1.0;
-    }
-
-    // If a class is absent from the sample, its distribution
-    // cannot be estimated reliably.
-    for (int c = 0; c < 2; ++c)
-    {
-        if (stats.n[c] > 0.0 && sampledClass[c] <= 0.0)
-            return candidate;
-    }
+    std::array<double, 2> sampledClass{{
+        static_cast<double>(stats.samples[0].size()),
+        static_cast<double>(stats.samples[1].size())
+    }};
 
     std::array<double, 2> left{{0.0, 0.0}};
 
@@ -419,8 +428,9 @@ HoeffdingTree::evaluateNumeric(
         // Scale sampled class counts to the full observed class counts.
         for (int c = 0; c < 2; ++c)
         {
-            const double scale =
-                stats.n[c] / sampledClass[c];
+            const double scale = sampledClass[c] > 0.0
+                ? stats.n[c] / sampledClass[c]
+                : 0.0;
 
             weightedLeft[c] = left[c] * scale;
 
@@ -592,6 +602,40 @@ void HoeffdingTree::attemptSplit(Node* leaf)
         splitLog_.erase(splitLog_.begin());
 }
 
+double HoeffdingTree::bayesProbability(const Node& leaf, const float* x) const
+{
+    const double total = leaf.counts[0] + leaf.counts[1];
+    double score[2] = { std::log((leaf.counts[0] + 1.0) / (total + 2.0)),
+                        std::log((leaf.counts[1] + 1.0) / (total + 2.0)) };
+    for (size_t j = 0; j < features_.size(); ++j)
+    {
+        if (std::isnan(x[j])) continue;
+        const Observer& o = leaf.observers[j];
+        if (features_[j].nominal)
+        {
+            const int k = static_cast<int>(o.nominal.size());
+            const int v = std::max(0, std::min(static_cast<int>(x[j]), k - 1));
+            double seen[2] = {0.0, 0.0};
+            for (const auto& cat : o.nominal) { seen[0] += cat[0]; seen[1] += cat[1]; }
+            for (int c = 0; c < 2; ++c)
+                score[c] += std::log((o.nominal[static_cast<size_t>(v)][c] + 1.0) / (seen[c] + k));
+        }
+        else
+        {
+            const NumericStats& s = o.numeric;
+            if (s.n[0] < 2.0 || s.n[1] < 2.0 || !(s.maxV > s.minV)) continue;
+            const double range = s.maxV - s.minV;
+            for (int c = 0; c < 2; ++c)
+            {
+                const double var = std::max(s.m2[c] / (s.n[c] - 1.0), range * range * 1e-6);
+                const double d = x[j] - s.mean[c];
+                score[c] += -0.5 * std::log(var) - d * d / (2.0 * var);
+            }
+        }
+    }
+    return 1.0 / (1.0 + std::exp(std::max(-50.0, std::min(50.0, score[0] - score[1]))));
+}
+
 TreePrediction HoeffdingTree::predict(const float* x) const
 {
     TreePrediction prediction;
@@ -634,6 +678,13 @@ TreePrediction HoeffdingTree::predict(const float* x) const
 
     prediction.label =
         prediction.probSuspicious >= 0.5 ? 1 : 0;
+
+    // Adaptive leaf: use Naive Bayes only where it has been more accurate.
+    if (node->bayesHits > node->majorityHits)
+    {
+        prediction.probSuspicious = bayesProbability(*node, x);
+        prediction.label = prediction.probSuspicious >= 0.5 ? 1 : 0;
+    }
 
     return prediction;
 }

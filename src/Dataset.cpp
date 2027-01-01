@@ -119,6 +119,14 @@ FileAnalysis Dataset::analyzeFile(const QString& path, int headerMode, int sampl
         if (found) break;
     }
 
+    if (!found && ncols != 42 && ncols != 43) {
+        const QSet<QString> known = { "0", "1", "normal", "benign", "attack", "anomaly", "malicious", "suspicious" };
+        bool looksLikeLabel = true;
+        for (const QStringList& r : dataRows)
+            if (!CsvUtils::isMissingToken(r[ncols - 1]) && !known.contains(norm(r[ncols - 1]))) { looksLikeLabel = false; break; }
+        if (!looksLikeLabel) a.suggestedLabelColumn = -1;
+    }
+
     // ---- Default feature selection (skip IDs, timestamps, addresses and answer-like columns)
     const QSet<QString> skip = {
         "id", "flow id", "flow_id", "timestamp", "srcip", "dstip", "src ip", "dst ip",

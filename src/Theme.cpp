@@ -47,9 +47,9 @@ QLabel* makeMutedLabel(const QString& text, QWidget* parent)
     return l;
 }
 
-QString styleSheet()
+QString styleSheet(bool compact)
 {
-    return QString::fromUtf8(R"QSS(
+    QString qss = QString::fromUtf8(R"QSS(
 QWidget { color:#E5EDF7; font-family:"Segoe UI","Inter","Roboto","Helvetica Neue",sans-serif; font-size:10pt; }
 QMainWindow, QStackedWidget, QScrollArea, QDialog { background:#0B1220; }
 QScrollArea > QWidget > QWidget { background:transparent; }
@@ -126,6 +126,10 @@ QScrollBar::add-page, QScrollBar::sub-page { background:transparent; }
 QToolTip { background:#172438; color:#E5EDF7; border:1px solid #22D3EE; padding:4px 6px; }
 QMessageBox { background:#0B1220; }
 )QSS");
+    qss.replace("#22D3EE", Accent.name(), Qt::CaseInsensitive);
+    if (compact)
+        qss += "QWidget{font-size:9pt;} QPushButton{padding:5px 10px;} QPushButton#NavButton{padding:7px 12px;margin:1px 10px;}";
+    return qss;
 }
 
 } // namespace Theme

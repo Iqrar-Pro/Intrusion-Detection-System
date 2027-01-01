@@ -14,6 +14,9 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QComboBox>
+#include <QPushButton>
+#include "AppSettings.h"
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -177,7 +180,7 @@ DatasetPage::DatasetPage(DetectionEngine* engine, QWidget* parent)
     auto* leftWrap = new QWidget;
 
     leftWrap->setLayout(left);
-    leftWrap->setFixedWidth(400);
+    leftWrap->setFixedWidth(330);
 
     root->addWidget(leftWrap);
 
@@ -264,6 +267,17 @@ DatasetPage::DatasetPage(DetectionEngine* engine, QWidget* parent)
     // =====================================================
     // CONNECTIONS
     // =====================================================
+
+    auto* extra = new QHBoxLayout;
+    extra->addWidget(new QLabel("Label column:"));
+    labelCombo_ = new QComboBox;
+    labelCombo_->setMinimumWidth(180);
+    extra->addWidget(labelCombo_);
+    auto* newBtn = Theme::makeButton("Prepare for New Scan", QIcon(), "warning");
+    loadLayout->insertLayout(1, extra);
+    left->addWidget(newBtn);
+    left->addStretch();
+    connect(newBtn, &QPushButton::clicked, this, &DatasetPage::newScan);
 
     connect(
         browseBtn_,
@@ -409,7 +423,7 @@ void DatasetPage::openFile(const QString& path)
 
     pathEdit_->setText(path);
 
-    analysis_ = Dataset::analyzeFile(path_, -1);
+    analysis_ = Dataset::analyzeFile(path_, AppSettings::prefs().headerMode);
 
     if (!analysis_.ok()) {
 
@@ -441,6 +455,10 @@ void DatasetPage::openFile(const QString& path)
 void DatasetPage::applyAnalysis()
 {
     fillPreview();
+    labelCombo_->clear();
+    labelCombo_->addItem("No label column", -1);
+    for (int c = 0; c < analysis_.columnNames.size(); ++c) labelCombo_->addItem(analysis_.columnNames[c], c);
+    labelCombo_->setCurrentIndex(analysis_.suggestedLabelColumn + 1);
 
     loadBtn_->setEnabled(true);
 
@@ -516,15 +534,17 @@ void DatasetPage::loadDataset()
 
 
     // Use the suggested label column.
-    options.labelColumn = analysis_.suggestedLabelColumn;
+    options.labelColumn = labelCombo_->currentData().toInt();
 
 
     // Default maximum records.
-    options.maxRows = 500000;
+    options.maxRows = AppSettings::prefs().maxRows;
 
 
     // Use automatically selected feature columns.
     options.useAsFeature = analysis_.defaultUseAsFeature;
+    for (int c = 0; c < options.useAsFeature.size(); ++c)
+        if (c != analysis_.suggestedLabelColumn && c == options.labelColumn) options.useAsFeature[c] = false;
 
 
     // Default normal traffic labels.
@@ -629,7 +649,7 @@ void DatasetPage::loadDataset()
 
             statusLabel_->setText(
                 "Dataset loaded successfully. "
-                "Go to Live Processing to start detection."
+                "Go to CSV Processing to start dataset analysis."
             );
         }
     );
@@ -653,6 +673,29 @@ void DatasetPage::loadDataset()
     thread->start();
 }
 
+
+void DatasetPage::newScan()
+{
+    if (thread_) return;
+    if (AppSettings::prefs().confirmReset && QMessageBox::question(this, "Prepare for New Scan",
+            "This saves the current results to Records, then clears the active model, statistics, alert queue "
+            "and loaded dataset. Export a PDF from Reports first if you need one. Saved history is not deleted.\n\nContinue?")
+            != QMessageBox::Yes)
+        return;
+    engine_->stop();               // a running or paused scan is saved to history
+    engine_->setDataset(nullptr);
+    analysis_ = FileAnalysis();
+    path_.clear();
+    pathEdit_->clear();
+    labelCombo_->clear();
+    previewTable_->clear();
+    previewTable_->setRowCount(0);
+    previewTable_->setColumnCount(0);
+    progress_->setValue(0);
+    loadBtn_->setEnabled(false);
+    statusLabel_->setText("Ready for a new dataset.");
+    showInfo();
+}
 
 // =========================================================
 // DATASET INFORMATION

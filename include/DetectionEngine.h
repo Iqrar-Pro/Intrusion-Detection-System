@@ -19,7 +19,7 @@ enum class EngineState { Idle, Running, Paused, Stopped, Finished };
 struct EngineSettings {
     HoeffdingParams tree;
     double threshold = 0.5;         // probability needed to call a record suspicious
-    bool onlineLearning = true;     // learn from labels (test-then-train)
+    bool onlineLearning = true;     // train on the 70% training partition
     int ratePerSecond = 1000;       // 0 = as fast as possible
     double criticalScore = 90.0;
     double highScore = 75.0;
@@ -68,6 +68,11 @@ public:
     const std::vector<Detection>& detections() const { return detections_; }
     const std::vector<ActivityPoint>& activity() const { return activity_; }
     const ConfusionMatrix& metrics() const { return metrics_; }
+    qint64 trainingRows() const { return trainingRows_; }
+    qint64 testingRows() const { return testingRows_; }
+    qint64 trainingProcessed() const { return trainingProcessed_; }
+    qint64 testingProcessed() const { return testingProcessed_; }
+    qint64 calibratedObservations() const { return calibrator_.observations(); }
     const HoeffdingTree& tree() const { return tree_; }
     AlertManager& alerts() { return alerts_; }
     const AlertManager& alerts() const { return alerts_; }
@@ -92,12 +97,16 @@ private:
     HoeffdingTree tree_;
     AlertManager alerts_;
     ConfusionMatrix metrics_;
+    ProbabilityCalibrator calibrator_;
     EngineSettings settings_;
     EngineState state_ = EngineState::Idle;
 
     std::vector<Detection> detections_;
     std::vector<ActivityPoint> activity_;
     size_t cursor_ = 0;
+    std::vector<size_t> processingOrder_;
+    qint64 trainingRows_ = 0, testingRows_ = 0;
+    qint64 trainingProcessed_ = 0, testingProcessed_ = 0;
     qint64 normalCount_ = 0, suspiciousCount_ = 0, highAlerts_ = 0;
 
     QTimer timer_;

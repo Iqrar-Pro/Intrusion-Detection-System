@@ -46,7 +46,7 @@ AnalyticsPage::AnalyticsPage(DetectionEngine* engine, QWidget* parent) : QWidget
     // ---- row 1: metric bars, confusion matrix, learning curve
     auto* row1 = new QHBoxLayout;
     row1->setSpacing(14);
-    metricsBars_ = new BarChartWidget("Performance measures");
+    metricsBars_ = new BarChartWidget("Held-out test performance");
     metricsBars_->setEmptyText("N/A - no labeled records evaluated yet");
     row1->addWidget(metricsBars_, 2);
 
@@ -127,9 +127,13 @@ void AnalyticsPage::refresh()
     const bool has = m.hasData();
 
     noteLabel_->setText(has
-        ? QString("Metrics use <b>prequential (test-then-train)</b> evaluation on %1 labeled records: each record is predicted "
-                  "<i>before</i> the tree learns from it. The positive class is 'suspicious'.").arg(loc.toString(m.total()))
-        : "No evaluation yet. Metrics are computed only when the dataset has ground-truth labels and the stream has been processed.");
+        ? QString("Metrics use a <b>stratified 70/30 holdout</b>: %1 training records and %2 held-out test records. "
+                  "The tree and calibrator are frozen during testing; metrics use %3 labeled test records. "
+                  "The positive class is 'suspicious'.")
+              .arg(loc.toString(engine_->trainingProcessed()))
+              .arg(loc.toString(engine_->testingProcessed()))
+              .arg(loc.toString(m.total()))
+        : "No evaluation yet. Metrics are computed only when the dataset has ground-truth labels and the dataset has been processed.");
     noteLabel_->setTextFormat(Qt::RichText);
 
     auto pct = [&](double v) { return has ? QString("%1%").arg(v * 100, 0, 'f', 2) : QString("N/A"); };
@@ -156,9 +160,11 @@ void AnalyticsPage::refresh()
 
     // ---- tree
     const HoeffdingTree& t = engine_->tree();
-    treeInfo_->setText(QString("Trained on <b>%1</b> records &nbsp;|&nbsp; nodes <b>%2</b> &nbsp;|&nbsp; leaves <b>%3</b> &nbsp;|&nbsp; "
-                               "depth <b>%4</b> &nbsp;|&nbsp; splits <b>%5</b>")
+    treeInfo_->setText(QString("Training records <b>%1</b> &nbsp;|&nbsp; test records <b>%2</b> &nbsp;|&nbsp; calibrated observations <b>%3</b> "
+                               "&nbsp;|&nbsp; nodes <b>%4</b> &nbsp;|&nbsp; leaves <b>%5</b> &nbsp;|&nbsp; depth <b>%6</b> &nbsp;|&nbsp; splits <b>%7</b>")
                            .arg(loc.toString(static_cast<qint64>(t.instancesSeen())))
+                           .arg(loc.toString(engine_->testingProcessed()))
+                           .arg(loc.toString(engine_->calibratedObservations()))
                            .arg(t.nodeCount()).arg(t.leafCount()).arg(t.depth()).arg(t.splitCount()));
     const auto& log = t.splitLog();
     const int n = static_cast<int>(std::min<size_t>(12, log.size()));

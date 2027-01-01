@@ -1,8 +1,11 @@
 #include "DetectionEngine.h"
 
 #include <QLocale>
+#include <array>
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <random>
 
 namespace { const int kTickMs = 30; }
 
@@ -67,11 +70,15 @@ void DetectionEngine::clearResults()
     alerts_.clear();
     metrics_.clear();
     cursor_ = 0;
+    processingOrder_.clear();
     normalCount_ = suspiciousCount_ = highAlerts_ = 0;
     activeMs_ = 0;
     carry_ = 0.0;
     bucketNormal_ = bucketSuspicious_ = bucketLabeled_ = bucketCorrect_ = 0;
     loggedSplits_ = 0;
+    trainingRows_ = testingRows_ = 0;
+    trainingProcessed_ = testingProcessed_ = 0;
+    calibrator_.clear();
 
     std::vector<FeatureSpec> specs;
     if (dataset_) {
@@ -103,17 +110,67 @@ void DetectionEngine::start()
     if (state_ == EngineState::Running) return;
 
     clearResults();
-    bucketSize_ = static_cast<int>(std::max<qint64>(10, dataset_->size() / 120));
-    detections_.reserve(static_cast<size_t>(dataset_->size()));
+    // Build a deterministic stratified 70/30 holdout. Keep only two class
+    // buckets plus the final order to reduce temporary memory for large CSVs.
+    std::array<std::vector<size_t>, 2> labeledRows;
+    std::vector<size_t> unlabeledRows;
+    for (auto& rows : labeledRows)
+        rows.reserve(static_cast<size_t>(dataset_->size() / 2 + 1));
+    unlabeledRows.reserve(static_cast<size_t>(dataset_->size() / 10 + 1));
+
+    for (qint64 i = 0; i < dataset_->size(); ++i) {
+        const int label = dataset_->label(i);
+        if (label == 0 || label == 1)
+            labeledRows[static_cast<size_t>(label)].push_back(static_cast<size_t>(i));
+        else
+            unlabeledRows.push_back(static_cast<size_t>(i));
+    }
+
+    std::mt19937_64 splitRng(0xC7B3A6D5E7F90123ull);
+    processingOrder_.clear();
+    std::vector<size_t> testOrder;
+    processingOrder_.reserve(static_cast<size_t>(dataset_->size()));
+    testOrder.reserve(static_cast<size_t>(dataset_->size() / 3 + 1));
+
+    for (auto& rows : labeledRows) {
+        std::shuffle(rows.begin(), rows.end(), splitRng);
+        if (rows.empty()) continue;
+        size_t trainCount = rows.size() >= 2
+            ? static_cast<size_t>(std::floor(rows.size() * 0.70)) : rows.size();
+        if (rows.size() >= 2)
+            trainCount = std::clamp<size_t>(trainCount, 1, rows.size() - 1);
+        processingOrder_.insert(processingOrder_.end(), rows.begin(),
+                                rows.begin() + static_cast<std::ptrdiff_t>(trainCount));
+        testOrder.insert(testOrder.end(), rows.begin() + static_cast<std::ptrdiff_t>(trainCount), rows.end());
+    }
+
+    // Unlabeled records are evaluated for detections but never train or affect metrics.
+    std::shuffle(unlabeledRows.begin(), unlabeledRows.end(), splitRng);
+    testOrder.insert(testOrder.end(), unlabeledRows.begin(), unlabeledRows.end());
+
+    if (testOrder.empty() && processingOrder_.size() >= 2) {
+        testOrder.push_back(processingOrder_.back());
+        processingOrder_.pop_back();
+    }
+    std::shuffle(processingOrder_.begin(), processingOrder_.end(), splitRng);
+    std::shuffle(testOrder.begin(), testOrder.end(), splitRng);
+
+    trainingRows_ = static_cast<qint64>(processingOrder_.size());
+    testingRows_ = static_cast<qint64>(testOrder.size());
+    processingOrder_.insert(processingOrder_.end(), testOrder.begin(), testOrder.end());
+    bucketSize_ = static_cast<int>(std::max<qint64>(10, std::max<qint64>(1, testingRows_) / 120));
+    detections_.reserve(static_cast<size_t>(std::min<qint64>(testingRows_, 100000)));
     state_ = EngineState::Running;
     tickClock_.start();
     timer_.start();
     emit stateChanged(state_);
     emit logMessage(QString("Processing started (%1 records).").arg(QLocale().toString(dataset_->size())));
+    emit logMessage(QString("Holdout evaluation: %1 training records, %2 testing records (70/30 split).")
+                        .arg(trainingRows_).arg(testingRows_));
     if (!dataset_->hasLabels())
         emit logMessage("WARNING: no labels available. The model cannot learn and no metrics will be computed.");
     else if (!settings_.onlineLearning)
-        emit logMessage("WARNING: online learning is OFF. The model stays untrained and predicts 'normal'.");
+        emit logMessage("WARNING: learning is disabled. The training partition will not train the model.");
 }
 
 void DetectionEngine::pause()
@@ -152,7 +209,7 @@ void DetectionEngine::finish(EngineState finalState)
                             .arg(QLocale().toString(static_cast<qint64>(cursor_)))
                             .arg(alerts_.totalCount()));
         if (metrics_.hasData())
-            emit logMessage(QString("Prequential accuracy %1%, precision %2%, recall %3%, F1 %4%.")
+            emit logMessage(QString("Held-out test metrics: accuracy %1%, precision %2%, recall %3%, F1 %4%.")
                                 .arg(metrics_.accuracy() * 100, 0, 'f', 2).arg(metrics_.precision() * 100, 0, 'f', 2)
                                 .arg(metrics_.recall() * 100, 0, 'f', 2).arg(metrics_.f1() * 100, 0, 'f', 2));
     } else {
@@ -177,7 +234,7 @@ void DetectionEngine::onTick()
     budget.start();
     size_t done = 0;
     while (cursor_ < total && done < quota) {
-        processRecord(static_cast<qint64>(cursor_));
+        processRecord(static_cast<qint64>(processingOrder_[cursor_]));
         ++cursor_;
         ++done;
         if ((done & 63) == 0 && budget.elapsed() >= 20) break;   // keep the GUI responsive
@@ -206,19 +263,31 @@ void DetectionEngine::processRecord(qint64 index)
     const float* x = dataset_->row(index);
     const int actual = dataset_->label(index);
 
-    // 1) PREDICT first (testing) - the model has not seen this record's label yet
-    const TreePrediction p = tree_.predict(x);
-    const double risk = p.probSuspicious * 100.0;
-    const int predicted = (p.modelTrained && p.probSuspicious >= settings_.threshold) ? 1 : 0;
+    // PHASE 1: training partition. Predict first so the calibrator learns from
+    // out-of-sample-in-time predictions, then update the tree with the label.
+    if (static_cast<qint64>(cursor_) < trainingRows_) {
+        const TreePrediction raw = tree_.predict(x);
+        if (actual >= 0) {
+            calibrator_.update(raw.probSuspicious, actual);
+            if (settings_.onlineLearning) tree_.train(x, actual);
+        }
+        ++trainingProcessed_;
+        return;
+    }
 
-    // 2) EVALUATE against ground truth when it exists
+    // PHASE 2: held-out test partition. The model and calibrator are frozen.
+    // This makes the reported metrics a genuine train/test evaluation.
+    const TreePrediction raw = tree_.predict(x);
+    const double calibratedProbability = calibrator_.calibrate(raw.probSuspicious);
+    const double risk = calibratedProbability * 100.0;
+    const int predicted = (raw.modelTrained && calibratedProbability >= settings_.threshold) ? 1 : 0;
+
     if (actual >= 0) {
         metrics_.add(actual, predicted);
         ++bucketLabeled_;
         if (actual == predicted) ++bucketCorrect_;
     }
 
-    // 3) ALERT: suspicious records go into the heap and the history
     Detection d;
     d.recordIndex = static_cast<quint32>(index);
     d.risk = static_cast<float>(risk);
@@ -234,9 +303,7 @@ void DetectionEngine::processRecord(qint64 index)
         ++bucketNormal_;
     }
     detections_.push_back(d);
-
-    // 4) LEARN afterwards (training) - only when a true label is available
-    if (actual >= 0 && settings_.onlineLearning) tree_.train(x, actual);
+    ++testingProcessed_;
 
     if (bucketNormal_ + bucketSuspicious_ >= bucketSize_) flushBucket();
 }

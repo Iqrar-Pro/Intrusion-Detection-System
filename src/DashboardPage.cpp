@@ -33,44 +33,23 @@ DashboardPage::DashboardPage(
 
     // ================= STATISTIC CARDS =================
 
-    auto* cards = new QHBoxLayout;
+    auto* cards = new QGridLayout;
 
     cards->setSpacing(12);
 
-    cardProcessed_ = new StatCard(
-        "Records Processed",
-        Theme::Accent
-    );
-
-    cardNormal_ = new StatCard(
-        "Normal Records",
-        Theme::Success
-    );
-
-    cardSuspicious_ = new StatCard(
-        "Suspicious Records",
-        Theme::Danger
-    );
-
-    cardAlerts_ = new StatCard(
-        "Security Alerts",
-        Theme::Warning
-    );
-
-    cardHigh_ = new StatCard(
-        "High-Priority Alerts",
-        QColor(249, 115, 22)
-    );
-
-    for (StatCard* card : {
-        cardProcessed_,
-        cardNormal_,
-        cardSuspicious_,
-        cardAlerts_,
-        cardHigh_
-    })
-    {
-        cards->addWidget(card, 1);
+    cardTotal_ = new StatCard("Total Records", Theme::Accent);
+    cardProcessed_ = new StatCard("Processed Records", Theme::Teal);
+    cardPending_ = new StatCard("Pending Records", Theme::Warning);
+    cardNormal_ = new StatCard("Normal Records", Theme::Success);
+    cardSuspicious_ = new StatCard("Suspicious Records", Theme::Danger);
+    cardAlerts_ = new StatCard("Alerts Awaiting Review", Theme::Warning);
+    cardCritical_ = new StatCard("Critical Alerts", Theme::Danger);
+    cardHigh_ = new StatCard("High Alerts", QColor(249, 115, 22));
+    int n = 0;
+    for (StatCard* card : { cardTotal_, cardProcessed_, cardPending_, cardNormal_,
+                            cardSuspicious_, cardAlerts_, cardCritical_, cardHigh_ }) {
+        cards->addWidget(card, n / 4, n % 4);
+        ++n;
     }
 
     root->addLayout(cards);
@@ -100,6 +79,7 @@ DashboardPage::DashboardPage(
 
     donut_->setMinimumWidth(260);
 
+    activityChart_->setMinimumHeight(230);
     charts->addWidget(activityChart_, 3);
 
     charts->addWidget(donut_, 1);
@@ -446,31 +426,14 @@ void DashboardPage::refresh()
             : "-"
     );
 
-    cardAlerts_->setValue(
-        loc.toString(
-            static_cast<qint64>(
-                alertManager.totalCount()
-            )
-        )
-    );
-
-    cardAlerts_->setSubtitle(
-        QString("%1 pending review").arg(
-            loc.toString(
-                static_cast<qint64>(
-                    alertManager.pendingCount()
-                )
-            )
-        )
-    );
-
-    cardHigh_->setValue(
-        loc.toString(engine_->highPriorityAlerts())
-    );
-
-    cardHigh_->setSubtitle(
-        "Critical + High"
-    );
+    cardTotal_->setValue(loc.toString(total));
+    cardTotal_->setSubtitle(engine_->hasDataset() ? engine_->dataset()->fileName() : QString("No dataset loaded"));
+    cardPending_->setValue(loc.toString(total - processed));
+    cardPending_->setSubtitle("Not yet processed");
+    cardAlerts_->setValue(loc.toString(static_cast<qint64>(alertManager.pendingCount())));
+    cardAlerts_->setSubtitle(QString("%1 alerts in total").arg(loc.toString(static_cast<qint64>(alertManager.totalCount()))));
+    cardCritical_->setValue(loc.toString(static_cast<qint64>(alertManager.countAtLevel(AlertLevel::Critical))));
+    cardHigh_->setValue(loc.toString(static_cast<qint64>(alertManager.countAtLevel(AlertLevel::High))));
 
     // ================= ACTIVITY CHART =================
 
@@ -572,7 +535,7 @@ void DashboardPage::refresh()
     {
         metricsLabel_->setText(
             QString(
-                "<span style='color:#8FA3BF'>Accuracy</span> "
+                "<span style='color:#8FA3BF'>Held-out test accuracy</span> "
                 "<b>%1%</b><br>"
                 "<span style='color:#8FA3BF'>Precision</span> "
                 "<b>%2%</b><br>"
@@ -603,7 +566,7 @@ void DashboardPage::refresh()
     {
         metricsLabel_->setText(
             "<span style='color:#8FA3BF'>"
-            "Performance: N/A"
+            "Held-out test performance: N/A"
             "<br>No evaluated labeled records yet"
             "</span>"
         );

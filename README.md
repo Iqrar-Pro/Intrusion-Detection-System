@@ -1,120 +1,59 @@
-# Intrusion Detection System
-### With Streaming Hoeffding Trees
+# CYBERGUARD - Intrusion Detection System
 
-A desktop-based cybersecurity application developed in C++ and Qt Widgets to identify potentially suspicious network activities using incremental machine learning and data structures.
+CyberGuard is an offline-first desktop intrusion detection application built with C++17 and Qt 6 Widgets. It analyzes imported CSV network-traffic datasets and uses a Hoeffding Tree with incremental learning to identify records that may be suspicious.
 
-## Project Overview
+**Developed by Iqrar Ilyas**
 
-The Intrusion Detection System processes network traffic records from CSV datasets and classifies them as normal or potentially suspicious.
+## Features
+- CSV dataset analysis, validation, preview and background loading
+- Dataset processing controls with progress, recent detections and event log
+- Stratified train/test evaluation with accuracy, precision, recall and F1-score
+- Smoothed probability calibration for model risk estimates
+- Bounded class-aware reservoir sampling for numeric feature management
+- Risk-prioritized alerts with persistent reviewed status
+- Model analytics, scan history, notifications and PDF reports
+- Full-screen animated splash screen and redesigned CyberGuard logo
 
-It uses a Streaming Hoeffding Tree for incremental learning and a heap-based priority queue to prioritize security alerts according to their risk levels.
+## Architecture
+- `DatasetLoader` / `Dataset`: CSV analysis, validation, feature encoding and background loading
+- `DetectionEngine`: train/test partitioning, model predictions, calibration, alerts and metrics
+- `HoeffdingTree`: incremental decision tree using information gain and the Hoeffding bound
+- `AlertManager` (`Alert.h`): `std::priority_queue` plus complete alert review history
+- `Report`: scan snapshots, persistent JSON history, HTML and PDF exports
+- `MainWindow` and page classes: Qt Widgets interface and dashboard navigation
 
-The application provides a graphical dashboard for dataset management, real-time processing simulation, detection results, security alerts, and model performance analysis.
+## Processing and evaluation
+Labeled records are separated using a deterministic, stratified 70/30 split. The model is trained only on the training partition. A smoothed histogram calibrator is fitted from prequential predictions made within that training partition. During the held-out test phase, both the model and calibrator are frozen; test labels are used only to calculate evaluation metrics.
 
-## Key Features
+The positive class is `suspicious`. Labels `normal`, `benign` and `0` are treated as normal; other non-empty labels are treated as suspicious. Unlabeled records can receive detections but do not contribute to training or evaluation metrics.
 
-- **Dataset Management:** Load and preview network traffic datasets in CSV format.
-- **Streaming Processing:** Process dataset records incrementally.
-- **Hoeffding Tree:** Classify network records using an online decision-tree learning approach.
-- **Threat Detection:** Identify potentially suspicious network activities.
-- **Alert Prioritization:** Organize security alerts using a heap-based priority queue.
-- **Dashboard:** View system status and important detection statistics.
-- **Detection Results:** Examine classification results and detected records.
-- **Model Analytics:** Review model performance and evaluation metrics.
-- **Settings:** Configure available detection and model parameters.
+Accuracy = (TP + TN) / all
 
-## Technologies Used
+Precision = TP / (TP + FP)
 
-| Technology | Purpose |
-|---|---|
-| C++17 | Core programming language |
-| Qt 6 Widgets | Graphical user interface |
-| CMake | Build configuration |
-| Hoeffding Tree | Incremental machine learning |
-| Binary Max-Heap | Security alert prioritization |
-| CSV | Dataset input format |
+Recall = TP / (TP + FN)
 
-## How It Works
+F1 = 2TP / (2TP + FP + FN)
 
-1. **Dataset Loading:** The user selects a CSV dataset.
-2. **Data Preparation:** The system reads and prepares network records.
-3. **Streaming Processing:** Records are processed incrementally.
-4. **Classification:** The Hoeffding Tree classifies records.
-5. **Alert Generation:** Potentially suspicious records generate security alerts.
-6. **Priority Management:** Alerts are organized according to their risk levels using a heap.
-7. **Performance Evaluation:** The system calculates available evaluation metrics, including accuracy, precision, recall, and F1-score.
+## Numeric feature sampling
+Each numeric feature observer maintains a bounded reservoir for each class. Each class reservoir holds up to 1,024 values, helping preserve rare-class examples while keeping sample memory bounded. A compact random generator is used per reservoir to avoid the memory overhead of heavyweight random engines.
 
-## Project Structure
+## Large CSV handling
+CSV files are loaded on a background thread so the interface remains responsive. The loader estimates initial memory capacity from file size, caps upfront allocation, grows storage as needed, and reports progress while reading. The application applies the configured maximum-record limit.
 
-```text
-Intrusion-Detection-System/
-│
-├── include/          # Header files
-├── src/              # C++ source files
-├── .vscode/          # VS Code build and debug configuration
-│
-├── CMakeLists.txt    # CMake project configuration
-├── README.md         # Project documentation
-├── .gitignore        # Git ignore rules
-└── build_and_run.ps1 # Build and run script
-```
+## Alert history
+Alerts are prioritized by risk. Reviewing an alert updates its status in the saved scan history. Reviewed and pending states are included in scan details and exported reports, and remain available after restarting the application.
 
-## Requirements
+## Build and run
+Requirements: Qt 6 Widgets, CMake 3.16+ and MinGW or GCC.
 
-- Windows 10 or Windows 11
-- C++17 compatible compiler
-- Qt 6 with Widgets component
-- CMake
-- MinGW or another compatible C++ toolchain
-
-## Build and Run
-
-1. Clone the repository:
+Windows: open the project folder in VS Code and press F5, or run `build_and_run.ps1`. Adjust `CMAKE_PREFIX_PATH` in `CMakeLists.txt` if Qt is installed elsewhere.
 
 ```bash
-git clone https://github.com/Iqrar-Pro/Intrusion-Detection-System.git
+cmake -S . -B build -G "MinGW Makefiles" -DBUILD_TESTS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
 ```
 
-2. Open the project directory in VS Code or a compatible C++ IDE.
-3. Configure Qt 6 and the C++ compiler.
-4. Configure and build the project using CMake.
-5. Run the generated application.
-
-## Performance Evaluation
-
-The system provides classification performance measurements such as:
-
-- Accuracy
-- Precision
-- Recall
-- F1-Score
-
-Actual results depend on the selected dataset and evaluation process.
-
-## Project Information
-
-**Project Title:** Intrusion Detection with Streaming Hoeffding Trees
-
-**Developer:** Muhammad Iqrar Ilyas Khan
-
-**Department:** Computer Science & IT
-
-**University:** University of Mianwali
-
-**Project Type:** BS Computer Science – Data Structures Project
-
-## Future Improvements
-
-- Live network traffic monitoring.
-- Support for additional datasets.
-- Further improvements in detection accuracy.
-- Advanced security analytics and reporting.
-
-## Repository
-
-GitHub: https://github.com/Iqrar-Pro/Intrusion-Detection-System
-
----
-
-**Developed by Muhammad Iqrar Ilyas Khan**  
-University of Mianwali | Department of Computer Science & IT
+## Scope and limitations
+CyberGuard analyzes imported CSV datasets; direct network packet capture is not included. Risk scores are calibrated model estimates, not proof of an attack or a guarantee of security. Results should be reviewed by a human analyst. Reports and history retain up to 200 highest-risk suspicious records per scan.

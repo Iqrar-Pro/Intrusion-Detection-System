@@ -32,6 +32,9 @@ private slots:
 private:
     DetectionEngine* engine_;
 
+    StatCard* cardTotal_;
+    StatCard* cardPending_;
+    StatCard* cardCritical_;
     StatCard* cardProcessed_;
     StatCard* cardNormal_;
     StatCard* cardSuspicious_;

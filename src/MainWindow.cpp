@@ -1,477 +1,233 @@
-
 #include "MainWindow.h"
-
 #include "AboutPage.h"
 #include "AlertsPage.h"
 #include "AnalyticsPage.h"
+#include "AppSettings.h"
 #include "DashboardPage.h"
 #include "DatasetPage.h"
 #include "IconFactory.h"
+#include "Logo.h"
+#include "Notifier.h"
+#include "Pages.h"
 #include "ProcessingPage.h"
+#include "Report.h"
 #include "ResultsPage.h"
-#include "SettingsPage.h"
 #include "Theme.h"
-
+#include <QApplication>
 #include <QButtonGroup>
-#include <QFontMetrics>
-#include <QFrame>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QLabel>
-#include <QLocale>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QStatusBar>
+#include <QScrollBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 using IconFactory::Icon;
+enum Page { Dashboard, DatasetP, Processing, Results, Alerts, Analytics, Reports, Records, About };
 
-MainWindow::MainWindow(QWidget* parent)
-    : QMainWindow(parent)
+MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 {
-    setWindowTitle(
-        "Intrusion Detection with Streaming Hoeffding Trees"
-    );
+    setWindowTitle("CYBERGUARD - Intrusion Detection System");
+    setWindowIcon(QIcon(Logo::pixmap(128)));
+    engine_.setSettings(AppSettings::engine());
+    applyAppearance();
+    resize(1360, 820);
+    setMinimumSize(1100, 640);
 
-    setWindowIcon(
-        IconFactory::make(Icon::Shield, Theme::Accent, 64)
-    );
-
-    resize(1500, 900);
-    setMinimumSize(1180, 720);
-
-    // Main central widget
     auto* central = new QWidget;
-
-    auto* mainLay = new QHBoxLayout(central);
-
-    mainLay->setContentsMargins(0, 0, 0, 0);
-    mainLay->setSpacing(0);
-
+    auto* lay = new QHBoxLayout(central);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(0);
     setCentralWidget(central);
 
-    // ================= SIDEBAR =================
-
-    auto* sidebar = new QFrame;
-
-    sidebar->setObjectName("Sidebar");
-    sidebar->setFixedWidth(240);
-
-    auto* sl = new QVBoxLayout(sidebar);
-
-    sl->setContentsMargins(0, 18, 0, 14);
+    auto* side = new QFrame;
+    side->setObjectName("Sidebar");
+    side->setFixedWidth(220);
+    auto* sl = new QVBoxLayout(side);
+    sl->setContentsMargins(0, 16, 0, 12);
     sl->setSpacing(0);
-
-    // Brand
     auto* brand = new QHBoxLayout;
-
-    brand->setContentsMargins(20, 0, 16, 0);
-
+    brand->setContentsMargins(18, 0, 10, 14);
     auto* logo = new QLabel;
-
-    logo->setPixmap(
-        IconFactory::make(
-            Icon::Shield,
-            Theme::Accent,
-            34
-        ).pixmap(34, 34)
-    );
-
-    auto* brandText = new QVBoxLayout;
-
-    brandText->setSpacing(0);
-
-    auto* bt = new QLabel("IDS Hoeffding");
-
-    bt->setObjectName("BrandTitle");
-
-    auto* bs = new QLabel(
-        "Streaming Intrusion Detection"
-    );
-
-    bs->setObjectName("Muted");
-
-    bs->setStyleSheet("font-size:8pt;");
-
-    brandText->addWidget(bt);
-    brandText->addWidget(bs);
-
+    logo->setPixmap(Logo::pixmap(38));
+    auto* name = new QLabel("CYBERGUARD");
+    name->setObjectName("BrandTitle");
     brand->addWidget(logo);
-    brand->addSpacing(8);
-    brand->addLayout(brandText);
+    brand->addWidget(name);
     brand->addStretch();
-
     sl->addLayout(brand);
-    sl->addSpacing(22);
 
-    // Navigation
-    struct NavItem
-    {
-        QString text;
-        Icon icon;
-    };
-
-    const QList<NavItem> items = {
-        {"Dashboard", Icon::Dashboard},
-        {"Dataset Manager", Icon::Database},
-        {"Live Processing", Icon::Pulse},
-        {"Detection Results", Icon::Table},
-        {"Security Alerts", Icon::Alert},
-        {"Model Analytics", Icon::Chart},
-        {"Settings", Icon::Gear},
-        {"About Project", Icon::Info}
-    };
-
+    const QList<QPair<QString, Icon>> items = {
+        {"Dashboard", Icon::Dashboard}, {"Dataset Manager", Icon::Database}, {"CSV Processing", Icon::Pulse},
+        {"Detection Results", Icon::Table}, {"Security Alerts", Icon::Alert}, {"Model Analytics", Icon::Chart},
+        {"Reports", Icon::Download}, {"Records", Icon::Folder}, {"About", Icon::Info} };
     navGroup_ = new QButtonGroup(this);
-
-    navGroup_->setExclusive(true);
-
-    for (int i = 0; i < items.size(); ++i)
-    {
-        auto* b = new QPushButton(
-            "  " + items[i].text
-        );
-
+    for (int i = 0; i < items.size(); ++i) {
+        auto* b = new QPushButton("  " + items[i].first);
         b->setObjectName("NavButton");
-
         b->setCheckable(true);
-
         b->setCursor(Qt::PointingHandCursor);
-
-        b->setIcon(
-            IconFactory::makeToggle(
-                items[i].icon,
-                QColor("#A9BAD3"),
-                Theme::Accent,
-                22
-            )
-        );
-
-        b->setIconSize(QSize(22, 22));
-
+        b->setIcon(IconFactory::makeToggle(items[i].second, QColor("#A9BAD3"), Theme::Accent, 20));
         navGroup_->addButton(b, i);
-
         sl->addWidget(b);
-
-        titles_ << items[i].text;
+        titles_ << items[i].first;
     }
-
     sl->addStretch();
-
-    auto* ver = new QLabel(
-        "v1.0  -  University of Mianwali"
-    );
-
-    ver->setObjectName("Muted");
-
-    ver->setStyleSheet("font-size:8pt;");
-
-    ver->setAlignment(Qt::AlignCenter);
-
-    sl->addWidget(ver);
-
-    mainLay->addWidget(sidebar);
-
-    // ================= RIGHT SIDE =================
+    lay->addWidget(side);
 
     auto* right = new QVBoxLayout;
-
-    right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
-
-    // ================= TOP BAR =================
-
-    auto* top = new QFrame;
-
-    top->setObjectName("TopBar");
-
-    top->setFixedHeight(72);
-
-    auto* tl = new QHBoxLayout(top);
-
+    top_ = new QFrame;
+    top_->setObjectName("TopBar");
+    top_->setFixedHeight(60);
+    auto* tl = new QHBoxLayout(top_);
     tl->setContentsMargins(24, 0, 24, 0);
-
-    tl->setSpacing(8);
-
-    // Page title
-    auto* titleCol = new QVBoxLayout;
-
-    titleCol->setSpacing(0);
-
-    pageTitle_ = new QLabel("Dashboard");
-
+    pageTitle_ = new QLabel;
     pageTitle_->setObjectName("PageTitle");
-
-    auto* proj = new QLabel(
-        "Intrusion Detection with Streaming Hoeffding Trees"
-    );
-
-    proj->setObjectName("Muted");
-
-    titleCol->addStretch();
-
-    titleCol->addWidget(pageTitle_);
-
-    titleCol->addWidget(proj);
-
-    titleCol->addStretch();
-
-    tl->addLayout(titleCol);
-
+    tl->addWidget(pageTitle_);
     tl->addStretch();
-
-    // Search bar REMOVED.
-    // Compact status indicators.
-    systemPill_ = new QLabel;
-
-    modelPill_ = new QLabel;
-
-    datasetPill_ = new QLabel;
-
-    for (QLabel* p : {
-        systemPill_,
-        modelPill_,
-        datasetPill_
-    })
-    {
-        p->setAlignment(Qt::AlignCenter);
-
-        p->setSizePolicy(
-            QSizePolicy::Preferred,
-            QSizePolicy::Fixed
-        );
-
-        p->setMaximumHeight(30);
-
-        p->setMaximumWidth(185);
-
-        p->setMinimumWidth(0);
+    for (QLabel** p : { &systemPill_, &modelPill_, &datasetPill_, &riskPill_ }) {
+        *p = new QLabel;
+        (*p)->setMaximumHeight(30);
+        tl->addWidget(*p);
     }
-
-    tl->addWidget(systemPill_);
-    tl->addWidget(modelPill_);
-    tl->addWidget(datasetPill_);
-
-    right->addWidget(top);
-
-    // ================= PAGE STACK =================
+    right->addWidget(top_);
 
     stack_ = new QStackedWidget;
+    auto add = [this](QWidget* page) {
+        auto* wrapper = new QWidget;
+        auto* grid = new QGridLayout(wrapper);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setSpacing(0);
 
-    resultsPage_ = new ResultsPage(&engine_);
+        auto* area = new QScrollArea(wrapper);
+        area->setWidgetResizable(true);
+        area->setFrameShape(QFrame::NoFrame);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        area->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        area->setWidget(page);
+        grid->addWidget(area, 0, 0);
 
-    stack_->addWidget(
-        wrapInScroll(new DashboardPage(&engine_))
-    );
+        auto* controls = new QWidget(wrapper);
+        controls->setAttribute(Qt::WA_StyledBackground, true);
+        controls->setStyleSheet("background:transparent;");
+        auto* buttons = new QVBoxLayout(controls);
+        buttons->setContentsMargins(0, 0, 18, 18);
+        buttons->setSpacing(8);
 
-    stack_->addWidget(
-        wrapInScroll(new DatasetPage(&engine_))
-    );
+        auto* toTop = new QToolButton(controls);
+        toTop->setText(QString::fromUtf8("↑"));
+        toTop->setToolTip("Scroll to top");
+        toTop->setFixedSize(42, 42);
+        toTop->setCursor(Qt::PointingHandCursor);
+        toTop->setStyleSheet("QToolButton{background:#0E7490;color:white;border:1px solid #38D9F5;border-radius:21px;font-size:19pt;font-weight:700;}QToolButton:hover{background:#0891B2;}QToolButton:disabled{background:#26384D;color:#8295AB;border-color:#3B5068;}");
 
-    stack_->addWidget(
-        wrapInScroll(new ProcessingPage(&engine_))
-    );
+        auto* toBottom = new QToolButton(controls);
+        toBottom->setText(QString::fromUtf8("↓"));
+        toBottom->setToolTip("Scroll to bottom");
+        toBottom->setFixedSize(42, 42);
+        toBottom->setCursor(Qt::PointingHandCursor);
+        toBottom->setStyleSheet("QToolButton{background:#0E7490;color:white;border:1px solid #38D9F5;border-radius:21px;font-size:19pt;font-weight:700;}QToolButton:hover{background:#0891B2;}QToolButton:disabled{background:#26384D;color:#8295AB;border-color:#3B5068;}");
 
-    stack_->addWidget(
-        wrapInScroll(resultsPage_)
-    );
+        buttons->addWidget(toTop);
+        buttons->addWidget(toBottom);
+        grid->addWidget(controls, 0, 0, Qt::AlignRight | Qt::AlignBottom);
 
-    stack_->addWidget(
-        wrapInScroll(new AlertsPage(&engine_))
-    );
-
-    stack_->addWidget(
-        wrapInScroll(new AnalyticsPage(&engine_))
-    );
-
-    stack_->addWidget(
-        wrapInScroll(new SettingsPage(&engine_))
-    );
-
-    stack_->addWidget(
-        wrapInScroll(new AboutPage)
-    );
-
+        QScrollBar* vertical = area->verticalScrollBar();
+        connect(toTop, &QToolButton::clicked, vertical, [vertical] { vertical->setValue(vertical->minimum()); });
+        connect(toBottom, &QToolButton::clicked, vertical, [vertical] { vertical->setValue(vertical->maximum()); });
+        connect(vertical, &QScrollBar::rangeChanged, controls, [controls, toTop, toBottom](int, int maximum) {
+            controls->setVisible(maximum > 0);
+            toTop->setEnabled(maximum > 0);
+            toBottom->setEnabled(maximum > 0);
+        });
+        controls->setVisible(vertical->maximum() > 0);
+        stack_->addWidget(wrapper);
+    };
+    add(new DashboardPage(&engine_));
+    add(new DatasetPage(&engine_));
+    add(new ProcessingPage(&engine_));
+    add(new ResultsPage(&engine_));
+    add(new AlertsPage(&engine_));
+    add(new AnalyticsPage(&engine_));
+    add(new ReportsPage(&engine_));
+    add(new RecordsPage);
+    add(new AboutPage);
     right->addWidget(stack_, 1);
+    lay->addLayout(right, 1);
 
-    mainLay->addLayout(right, 1);
-
-    // ================= CONNECTIONS =================
-
-    connect(
-        navGroup_,
-        &QButtonGroup::idClicked,
-        this,
-        &MainWindow::navigate
-    );
-
-    connect(
-        &engine_,
-        &DetectionEngine::stateChanged,
-        this,
-        &MainWindow::updateStatus
-    );
-
-    connect(
-        &engine_,
-        &DetectionEngine::datasetChanged,
-        this,
-        &MainWindow::updateStatus
-    );
-
-    statusTimer_ = new QTimer(this);
-
-    connect(
-        statusTimer_,
-        &QTimer::timeout,
-        this,
-        &MainWindow::updateStatus
-    );
-
-    statusTimer_->start(500);
-
-    navGroup_->button(0)->setChecked(true);
-
-    navigate(0);
-
-    updateStatus();
+    connect(navGroup_, &QButtonGroup::idClicked, this, [this](int i) { navigate(i); });
+    connect(&engine_, &DetectionEngine::stateChanged, this, [this](EngineState s) {
+        if (s == EngineState::Finished || s == EngineState::Stopped) saveScan();
+        updateStatus();
+    });
+    connect(&engine_, &DetectionEngine::datasetChanged, this, [this] { updateStatus(); });
+    new Notifier(central, &engine_, [this] { navigate(Alerts); });
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, [this] { updateStatus(); });
+    timer->start(500);
+    navigate(Dashboard);
 }
 
-// ================= SCROLL WRAPPER =================
+int MainWindow::pageCount() const { return stack_->count(); }
 
-QWidget* MainWindow::wrapInScroll(QWidget* page)
+void MainWindow::saveScan()
 {
-    auto* area = new QScrollArea;
-
-    area->setWidgetResizable(true);
-
-    area->setFrameShape(QFrame::NoFrame);
-
-    area->setWidget(page);
-
-    return area;
+    if (engine_.processed() > 0 && !Report::addToHistory(Report::snapshot(engine_)))
+        statusBar()->showMessage("The scan could not be saved to history.", 10000);
 }
 
-// ================= NAVIGATION =================
+void MainWindow::applyAppearance()
+{
+    const Prefs p = AppSettings::prefs();
+    Theme::Accent = QColor(p.accent);
+    qApp->setStyleSheet(Theme::styleSheet(p.compact));
+}
+
+void MainWindow::closeEvent(QCloseEvent* e)
+{
+    if (engine_.state() == EngineState::Running || engine_.state() == EngineState::Paused)
+        engine_.stop();                      // saves the partial scan
+    AppSettings::save(engine_.settings());
+    QMainWindow::closeEvent(e);
+}
 
 void MainWindow::navigate(int index)
 {
     stack_->setCurrentIndex(index);
-
-    pageTitle_->setText(
-        titles_.value(index)
-    );
+    navGroup_->button(index)->setChecked(true);
+    pageTitle_->setText(titles_.value(index));
+    updateStatus();
 }
 
-// ================= STATUS PILL =================
-
-void MainWindow::setPill(
-    QLabel* label,
-    const QString& text,
-    const QColor& color)
+static void pill(QLabel* l, bool visible, const QString& text, const QColor& c)
 {
-    label->setToolTip(text);
-
-    const QString style = QString(
-        "background:rgba(%1,%2,%3,28);"
-        "color:%4;"
-        "border:1px solid rgba(%1,%2,%3,85);"
-        "border-radius:9px;"
-        "padding:4px 8px;"
-        "font-weight:600;"
-        "font-size:8pt;"
-    )
-    .arg(color.red())
-    .arg(color.green())
-    .arg(color.blue())
-    .arg(color.name());
-
-    label->setStyleSheet(style);
-
-    // Prevent long dataset names from expanding the top bar.
-    const QFontMetrics fm(label->font());
-
-    const int availableWidth =
-        label->maximumWidth() - 18;
-
-    label->setText(
-        fm.elidedText(
-            text,
-            Qt::ElideRight,
-            availableWidth
-        )
-    );
+    l->setVisible(visible);
+    l->setText(l->fontMetrics().elidedText(text, Qt::ElideMiddle, 230));
+    l->setToolTip(text);
+    l->setStyleSheet(QString("color:%1;border:1px solid %1;border-radius:9px;padding:3px 9px;font-size:8pt;font-weight:600;").arg(c.name()));
 }
-
-// ================= UPDATE STATUS =================
 
 void MainWindow::updateStatus()
 {
-    QColor systemColor = Theme::TextMuted;
+    const int page = stack_->currentIndex();
+    // Highest unreviewed level: the top of the heap.
+    const int level = engine_.alerts().highestPendingLevel();
+    const QColor risk = level >= 1 ? Theme::levelColor(AlertLevel(level)) : Theme::Accent;
+    const QString riskText = level < 0 ? QString("No alerts awaiting review")
+        : "Highest open risk: " + AlertManager::levelName(AlertLevel(level));
 
-    switch (engine_.state())
-    {
-        case EngineState::Running:
-            systemColor = Theme::Success;
-            break;
-
-        case EngineState::Paused:
-            systemColor = Theme::Warning;
-            break;
-
-        case EngineState::Finished:
-            systemColor = Theme::Accent;
-            break;
-
-        case EngineState::Stopped:
-            systemColor = Theme::Danger;
-            break;
-
-        default:
-            break;
-    }
-
-    // System status
-    setPill(
-        systemPill_,
-        "System: " + engine_.stateText(),
-        systemColor
-    );
-
-    // Model status
-    setPill(
-        modelPill_,
-        "Model: " + engine_.modelStatus(),
-        engine_.tree().instancesSeen()
-            ? Theme::Teal
-            : Theme::TextMuted
-    );
-
-    // Dataset status
-    if (engine_.hasDataset())
-    {
-        const QString datasetText = QString(
-            "Dataset: %1 (%2)"
-        )
-        .arg(engine_.dataset()->fileName())
-        .arg(
-            QLocale().toString(
-                engine_.dataset()->size()
-            )
-        );
-
-        setPill(
-            datasetPill_,
-            datasetText,
-            Theme::Accent
-        );
-    }
-    else
-    {
-        setPill(
-            datasetPill_,
-            "Dataset: None",
-            Theme::TextMuted
-        );
-    }
+    pill(systemPill_, page == Dashboard || page == Processing, "System: " + engine_.stateText(), Theme::Accent);
+    pill(modelPill_, page == Dashboard || page == Processing || page == Analytics, "Model: " + engine_.modelStatus(), Theme::Teal);
+    pill(datasetPill_, page == Dashboard || page == DatasetP || page == Results || page == Reports,
+         "Dataset: " + (engine_.hasDataset() ? engine_.dataset()->fileName() : QString("None")), Theme::Accent);
+    pill(riskPill_, page == Alerts || (page == Dashboard && level >= 2), riskText, risk);
+    // The warning accent is used on the Security Alerts page only.
+    top_->setStyleSheet(page == Alerts && level >= 1
+        ? QString("QFrame#TopBar{border-bottom:3px solid %1;}").arg(risk.name()) : QString());
 }

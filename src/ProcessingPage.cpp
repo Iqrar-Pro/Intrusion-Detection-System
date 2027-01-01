@@ -1,4 +1,5 @@
 #include "ProcessingPage.h"
+#include "AppSettings.h"
 #include "ChartWidgets.h"
 #include "IconFactory.h"
 #include "StatCard.h"
@@ -31,7 +32,7 @@ ProcessingPage::ProcessingPage(DetectionEngine* engine, QWidget* parent) : QWidg
     auto* cl = new QVBoxLayout(ctl);
     cl->setContentsMargins(16, 14, 16, 14);
     cl->setSpacing(10);
-    cl->addWidget(Theme::makeSectionTitle("Stream Control"));
+    cl->addWidget(Theme::makeSectionTitle("CSV Dataset Processing"));
 
     auto* row = new QHBoxLayout;
     row->setSpacing(10);
@@ -53,7 +54,7 @@ ProcessingPage::ProcessingPage(DetectionEngine* engine, QWidget* parent) : QWidg
     row->addWidget(speedCombo_);
     cl->addLayout(row);
 
-    learnCheck_ = new QCheckBox("Online learning: after predicting each record, train the tree with its true label (test-then-train)");
+    learnCheck_ = new QCheckBox("Train model using labeled records in the 70% training partition");
     cl->addWidget(learnCheck_);
     progress_ = new QProgressBar;
     progressLabel_ = Theme::makeMutedLabel("");
@@ -80,7 +81,7 @@ ProcessingPage::ProcessingPage(DetectionEngine* engine, QWidget* parent) : QWidg
     auto* feedCard = Theme::makeCard();
     auto* fl = new QVBoxLayout(feedCard);
     fl->setContentsMargins(16, 14, 16, 14);
-    fl->addWidget(Theme::makeSectionTitle("Live feed (most recent records)"));
+    fl->addWidget(Theme::makeSectionTitle("Recent detection records"));
     feed_ = new QTableWidget(0, 5);
     feed_->setHorizontalHeaderLabels({ "Record #", "Predicted", "Risk", "Ground Truth", "Result" });
     feed_->verticalHeader()->setVisible(false);
@@ -139,6 +140,9 @@ void ProcessingPage::showEvent(QShowEvent*)
     learnCheck_->blockSignals(true);
     learnCheck_->setChecked(engine_->settings().onlineLearning);
     learnCheck_->blockSignals(false);
+    speedCombo_->blockSignals(true);
+    speedCombo_->setCurrentIndex(std::max(0, speedCombo_->findData(engine_->settings().ratePerSecond)));
+    speedCombo_->blockSignals(false);
     updateButtons();
     refresh();
 }
@@ -159,7 +163,7 @@ void ProcessingPage::onLearnToggled(bool on)
 
 void ProcessingPage::onReset()
 {
-    if (QMessageBox::question(this, "Reset", "Clear the model, all alerts, detections and statistics?") == QMessageBox::Yes)
+    if (!AppSettings::prefs().confirmReset || QMessageBox::question(this, "Reset", "Reset the active model and clear the current alerts and statistics? Saved history is kept.") == QMessageBox::Yes)
         engine_->resetAll();
 }
 
@@ -173,7 +177,7 @@ void ProcessingPage::updateButtons()
     resumeBtn_->setEnabled(st == EngineState::Paused);
     stopBtn_->setEnabled(st == EngineState::Running || st == EngineState::Paused);
     resetBtn_->setEnabled(st != EngineState::Running);
-    hint_->setText(has ? (idle && st != EngineState::Idle ? "Press Start to run the stream again from the first record (model is retrained)." : QString())
+    hint_->setText(has ? (idle && st != EngineState::Idle ? "Press Start to analyze the dataset again from the first record (model is retrained)." : QString())
                        : "Load a dataset first (Dataset Manager).");
 }
 
@@ -184,7 +188,10 @@ void ProcessingPage::refresh()
     const qint64 processed = engine_->processed();
     const qint64 total = engine_->hasDataset() ? engine_->dataset()->size() : 0;
     progress_->setValue(total ? static_cast<int>(processed * 100 / total) : 0);
-    progressLabel_->setText(QString("%1 of %2 records processed").arg(loc.toString(processed), loc.toString(total)));
+    progressLabel_->setText(QString("%1 / %2 total | training %3 / %4 | testing %5 / %6")
+        .arg(loc.toString(processed), loc.toString(total))
+        .arg(loc.toString(engine_->trainingProcessed()), loc.toString(engine_->trainingRows()))
+        .arg(loc.toString(engine_->testingProcessed()), loc.toString(engine_->testingRows())));
     cardState_->setValue(engine_->stateText());
     cardState_->setSubtitle(engine_->modelStatus());
     cardProcessed_->setValue(loc.toString(processed));
@@ -194,7 +201,7 @@ void ProcessingPage::refresh()
     cardAlerts_->setValue(loc.toString(static_cast<qint64>(engine_->alerts().totalCount())));
     cardAlerts_->setSubtitle(QString("%1 high priority").arg(engine_->highPriorityAlerts()));
 
-    // live feed: newest 12 detections
+    // Show the newest 12 detections
     const auto& det = engine_->detections();
     const int n = static_cast<int>(std::min<size_t>(12, det.size()));
     feed_->setRowCount(n);

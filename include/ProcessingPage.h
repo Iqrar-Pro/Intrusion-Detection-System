@@ -1,4 +1,4 @@
-// ProcessingPage.h - Module C GUI: Start / Pause / Resume / Stop and live feed.
+// ProcessingPage.h - Module C GUI: Start / Pause / Resume / Stop and recent detection records.
 #pragma once
 #include "DetectionEngine.h"
 #include <QWidget>

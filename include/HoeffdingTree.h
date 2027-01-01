@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
@@ -17,9 +18,9 @@ struct FeatureSpec
 
 struct HoeffdingParams
 {
-    double delta = 0.05;
-    double tau = 0.70;
-    int gracePeriod = 4;
+    double delta = 1e-5;
+    double tau = 0.05;
+    int gracePeriod = 100;
     int maxDepth = 20;
     int maxNodes = 20000;
 };
@@ -117,7 +118,12 @@ private:
 
         double maxV = -std::numeric_limits<double>::infinity();
 
-        std::vector<std::pair<double, int>> samples;
+        // Separate class-aware reservoirs prevent a rare class from disappearing
+        // entirely from the bounded numeric sample. Each class reservoir is uniform.
+        std::array<std::vector<double>, 2> samples;
+        std::array<std::uint64_t, 2> sampleSeen{{0, 0}};
+        // Tiny xorshift states avoid the large per-observer memory cost of mt19937.
+        std::array<std::uint64_t, 2> samplerState{{0, 0}};
     };
 
     struct Observer
@@ -136,6 +142,8 @@ private:
         std::array<double, 2> counts{{0.0, 0.0}};
 
         double lastCheck = 0.0;
+
+        double majorityHits = 0.0, bayesHits = 0.0;
 
         std::vector<Observer> observers;
 
@@ -168,6 +176,8 @@ private:
         const Node& node,
         const float* x
     );
+
+    double bayesProbability(const Node& leaf, const float* x) const;
 
     void attemptSplit(Node* leaf);
 
