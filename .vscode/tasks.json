@@ -1,5 +1,4 @@
-
-{
+﻿{
     "version": "2.0.0",
     "tasks": [
         {
@@ -8,14 +7,17 @@
             "command": "D:\\VS studio code setup\\bin\\cmake.EXE",
             "args": [
                 "--build",
-                "${workspaceFolder}/build",
+                "${workspaceFolder}/build-clean",
                 "--config",
                 "Debug",
                 "--parallel",
                 "8"
             ],
             "options": {
-                "cwd": "${workspaceFolder}"
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "PATH": "D:\\Qt\\Tools\\mingw1510_64\\bin;D:\\Qt\\6.12.1\\mingw_64\\bin;${env:PATH}"
+                }
             },
             "problemMatcher": ["$gcc"],
             "group": {

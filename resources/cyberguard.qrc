@@ -1,0 +1,6 @@
+
+<RCC>
+    <qresource prefix="/branding">
+        <file alias="cyberguard_splash.png">../assets/cyberguard_splash.png</file>
+    </qresource>
+</RCC>
